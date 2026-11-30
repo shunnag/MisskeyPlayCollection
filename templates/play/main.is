@@ -1,0 +1,3 @@
+Ui:render([
+  Ui:C:text({ text: "ここに作品の説明を書きます。" })
+])

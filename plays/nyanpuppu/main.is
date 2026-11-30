@@ -1,0 +1,1138 @@
+/// @ 1.2.1
+// はやせ園長今までありがとうございました。 :nullcatchan_thx:
+let random = Math:gen_rng(`{Date:now()}`)
+
+// 無のテキスト
+let air = ':blank:'
+// カーソルテキスト
+var cursor = ''
+var cursorText = [
+  ':nervouscursor:',
+  '🍔',
+  '🥛',
+  ':desyo:',
+  ':pizza:',
+  ':custard_pudding:'
+]
+
+let foods = {
+  hamburger: {friendly: 8,hungry: 4,water: -1,cursor: 1},
+  desyo: {friendly: 8,hungry: 4,water: -1,cursor: 3},
+  pizza: {friendly: 8,hungry: 4,water: -2,cursor: 4},
+  pudding: {friendly: 8,hungry: 8,water: 0,cursor: 5}
+}
+
+// 画面サイズ
+let w = 8
+let h = 8
+
+// カーソルモード
+var mode = 0
+var hand = {
+  pet: 0
+  food: 1
+  water: 2
+}
+
+// プレイヤーの位置
+var playerPos = {
+  x: 0
+  y: 0
+}
+
+var selectedFood = foods.hamburger
+
+var param = null
+let defParam = {
+  name: ''              // 名前
+  old: 0                // 成長度
+  idle: 0               // 触っていない時間
+  fun: 0                // 遊びカウント
+  friendly: 0           // 親密度
+  hungry: 0             // 満腹度
+  hungryTime: 0         // 前回の食事からの時間
+  water: 0              // 喉の乾き
+  waterTime: 0          // 前回のお水飲みからの時間
+  mind: 0               // 今の気持ち
+  sadness: 0            // 寂しさ度数
+  shiny: 0						  // 色違い
+  flower: 0             // プレゼントされたお花
+  np: 0                 // にゃんぽいんと
+  prevLogin: 0          // 前回ログイン時間
+  checkSum: 0           // チェックサム
+}
+// 気持ち分岐
+let mind = {
+  normal: 0
+  e: 1
+  brush: 2
+}
+
+var sleeping = false
+var nuiHugging = false
+
+
+// 原作の公開 Page にある説明文・表情・お知らせを使う。
+@ReadPageData() {
+  let page = Mk:api("pages/show", { name: "1706593351064", username: "ruruke" })
+  if Core:type(page) == "obj" && Core:type(page.content) == "arr" && page.content.len >= 2 {
+    let data = ParsePageBlock(page.content[0])
+    let news = ParsePageBlock(page.content[1])
+    if Core:type(data) == "obj" && Core:type(news) == "arr" {
+      return { game: data, notices: news }
+    }
+  }
+  Mk:dialog("内部データの取得に失敗しました", `30秒ほど待ってから再度アクセスをお願いいたします{Str:lf}複数回エラーが出るようでしたら@ruru@misskey.flowersまでご連絡お願いいたします`, "error")
+  Core:abort("コードが停止されました")
+}
+
+@ParsePageBlock(block) {
+  if Core:type(block) != "obj" || Core:type(block.text) != "str" { return null }
+  return Json:parse(block.text)
+}
+
+let pageData = ReadPageData()
+let gameData = pageData.game
+
+@reaction_warning(){
+  Mk:dialog("!注意!", `現在リアクションが正常に読み込めていないため{Str:lf}プレイに影響が出ています。セーブデータ等への影響はありません`, "warning")
+}
+
+var present4u = false
+var appearChira = false
+@Init() {
+  //tmp
+  // reaction_warning()
+
+  //初期化
+  appearChira = false
+  present4u = false
+  //パラメタのロード
+  let prm = Mk:load('parameter')
+  param = Obj:copy(defParam)
+  if (prm != null) {
+    param = Obj:merge(param, prm)
+  }
+
+  if (param.friendly > 200) {
+    appearChira = (random(0, 10) < 1)
+    nuiHugging = (random(0, 10) < 1)
+  } else {
+    appearChira = false
+  }
+  if (param.friendly > 400 && random(0, 5) < 1) {
+    present4u = true
+    nuiHugging = false
+  }
+
+  if (Mk:load('tutorial') == null) {
+    Tutorial_Render()
+    Mk:dialog('ようこそ', PutText(gameData.tutorialText[0]))
+  } elif (!appearChira) {
+    Home_Render()
+    ChangeMode(0)
+
+    param.mind = mind.normal
+
+    var idleTime = Date:now() / 1000 - param.prevLogin
+    if (idleTime > 600) {
+      Mk:dialog('おかえりなさい！', `{GetName()}は{Math:floor(idleTime / 3600)}時間{Math:floor(idleTime % 3600 / 60)}分あなたの事を待っていたようです。`)
+    }
+    IdleUpdate(idleTime / 3)
+    param.idle = 0
+    NameUpdate(GetName())
+    ParamUpdate(0, 0, 0, 0)
+
+    SetMoney(0)
+
+    nya = GetMeow()
+    
+    StopMainLoop = Async:interval(1000, @(){
+      param.old += 1
+      if ((!present4u) && (!nuiHugging) && (!sleeping) && param.idle >= 20) {
+        if (random(0, 2) == 0) {
+          sleeping = true
+        }
+        else {
+          nuiHugging = true
+        }
+      }
+      IdleUpdate(1)
+      nya = GetMeow()
+    })
+
+    SetAir(-1, -1)
+  }
+  else Chira_Render()
+}
+
+@Save() {
+  Mk:save('tutorial', true)
+  param.prevLogin = Date:now() / 1000
+  param.checkSum = SetSum(param)
+  Mk:save('parameter', param)
+}
+
+
+let loveText = gameData.loveText
+@GetLoveText() {
+  var tmp = ''
+  each(let obj, loveText) {
+    if (obj.lv > param.friendly) { break }
+    tmp = obj.text
+  }
+  return tmp
+}
+
+// 画面表示
+var view = ''
+
+// にゃんぷっぷー
+
+var nya = ':blobcat_pacifier:'
+var nyanpuppu = gameData.nyanpuppu
+@GetShiny() {
+  param.shiny = random(0, 100)
+}
+// 投稿用のにゃんぷっぷーのMFM
+@GetPostMfm() {
+  // 成長度から表示サイズを取得
+  var size = 0.8 + param.old * 0.000006
+
+  if size > 1.3 {
+    size = 1.3
+  }
+
+  var tmp = `$[scale.x={size},y={size} {GetMeow()}]` // `
+  return tmp
+}
+// にゃんぷっぷーのMFMを取得
+@GetNyaMfm(value) {
+  var tmp = value
+
+  // プレイヤーのカーソルの方をむく
+  if ((!sleeping) && nyaPos.x < playerPos.x) {
+    tmp = `$[flip {value}]`
+  }
+
+  // 成長度から表示サイズを取得
+  var size = 0.8 + param.old * 0.000006
+
+  if size > 1.3 {
+    size = 1.3
+  }
+
+  // 文字列生成
+  var str = `$[position.x={nyaPos.x * 2},y={nyaPos.y * 2} ` //`
+  str = Join(str, '$[position.x=-6,y=-14.5 ')
+  str = Join(str, `$[scale.x={size},y={size} `)
+  str = Join(str, '$[clickable.ev=nya ')
+  str = Join(str, `{tmp}]]]]`)
+
+  return str
+}
+@SetMeow(value) {
+  var tmp = `{value}`
+  if (param.shiny == 99) tmp = `$[sparkle {tmp}]`
+  UiUpdate('nya', GetNyaMfm(tmp))
+  if (Ui:get('postButton') != null) {
+    Ui:get('postButton').update({
+        form: {
+          text: `あなたも #にゃんぷっぷーとあそぼう ！{Str:lf}育てている<b>{GetName()}</b>です！{Str:lf}{GetLoveText()}{Str:lf}<small>{GetLoveParamText()}{Str:lf}　　　 {GetFlowerText()}</small>{Str:lf}{value}{Str:lf}{THIS_URL}`
+        }
+    })
+  }
+
+  return tmp
+}
+// にゃんぷっぷーの表情取得
+@GetMeow() {
+  var value = ''
+  
+  if (param.shiny == 99) nyanpuppu.normal = ':meoworange:'
+  else nyanpuppu.normal = ':blobcat:'
+
+  if (param.sadness > 129600) {
+    if (param.friendly > 100) value = `{nyanpuppu.sad}`
+    else value = `{nyanpuppu.oko}`
+  }
+  elif (param.friendly >= 500) value = `{nyanpuppu.love}`
+  elif (param.friendly < 0) value = `{nyanpuppu.oko}`
+  elif (param.friendly <= -25) value = `{nyanpuppu.angry}`
+  else value = `{nyanpuppu.normal}`
+    
+  // 空腹、喉乾いてるときやだ
+  if (param.hungry < 1 || param.water < 1) {
+    value = `{nyanpuppu.yada}`
+  }
+  if (mode == hand.food && param.hungry < 9.5) {
+    value = `{nyanpuppu.want}`
+  }
+    
+  if (awwing) {
+    if (mode == hand.pet) {
+      if (param.friendly > 400 || nadeCount <= 5) value = `{nyanpuppu.aww}`
+      else value = `{nyanpuppu.punch}`
+    }
+    if (mode == hand.food) {
+      if (param.hungry >= 10) value = `{nyanpuppu.pray}`
+      else value = `{nyanpuppu.eat}`
+    }
+    if (mode == hand.water) value = `{nyanpuppu.drink}`
+    if (sleeping) param.mind = mind.e
+    if (present4u) param.mind = mind.brush
+  }
+    
+  if (param.old < 10) value = `{nyanpuppu.baby}`
+  if (sleeping) value = `{nyanpuppu.sleep}`
+  if (nuiHugging) value = `{nyanpuppu.nui}`
+  if (param.mind == mind.e) value = `{nyanpuppu.e}`
+  if (present4u) value = `{nyanpuppu.present}`
+  if (param.mind == mind.brush) value = `{nyanpuppu.brush}`
+
+  return SetMeow(value)
+}
+
+// にゃんぷっぷーの位置
+var nyaPos = {
+  x: Math:rnd(1,4)
+  y: Math:rnd(1,4)
+}
+@SetNyaPos(vx, vy) {
+  nyaPos.x += vx
+  nyaPos.y += vy
+}
+// プレイヤーとにゃんぷっぷーの距離取得
+@GetDistance() {
+  //var tmp = Math:pow((playerPos.x - nyaPos.x), 2)
+  //tmp += Math:pow((playerPos.y - nyaPos.y), 2)
+  return Math:sqrt((playerPos.x - nyaPos.x)^2 + (playerPos.y - nyaPos.y)^2)
+  //return Math:sqrt(tmp)
+}
+
+// パラメータ
+@GetName() {
+  var tmpName = 'にゃんぷっぷー'
+  var isShiny = false
+
+  if (param == null) {
+    var tmp = Mk:load('parameter')
+    if (tmp == null) tmpName = defParam.name
+    else {
+      if (tmp.name != '') tmpName = `<plain>{tmp.name}</plain>`
+      isShiny = (tmp.shiny == 99)
+    }    
+  } else {
+    if (param.name != '') tmpName = `<plain>{param.name}</plain>`
+    isShiny = (param.shiny == 99)
+  }
+  //if (tmpName == '') tmpName = 'にゃんぷっぷー'
+    
+  if (isShiny) tmpName = `$[sparkle $[fg.color=48f {tmpName}]$[fg.color=da0 <small>**★**</small>]]` //`
+    
+  return tmpName
+}
+@PutText(text) {
+  var tmp = text
+  tmp = tmp.replace("##GetName()", `{GetName()}`)
+  for let i, 3 {
+    tmp = tmp.replace(`##buttonValue[{i}].color`, `{buttonValue[i].color}`)
+  }
+  return tmp
+}
+
+var buttonText = ''
+var buttonValue = [
+  {name: 'あそび', color: 'f77'},
+  {name: 'ごはん', color: 'fa6'},
+  {name: 'おみず', color: '6af'},
+/*
+  {name: 'グッズ', color: '6af'},
+  {name: 'さんぽ', color: '6af'}
+*/
+]
+
+let notices = pageData.notices
+for let i, notices.len {
+  for let j, notices[i].text.len {
+    notices[i].text[j] = PutText(notices[i].text[j])
+  }
+}
+
+@GetTutorial() {
+  let tutorialTitle = gameData.tutorialTitle
+  let tutorialText = gameData.tutorialText
+  if (!Mk:confirm('説明書が届いた──', ':nyanpuppu:についての説明を読みますか？')) return null
+  // 0 ページ目は初回の「ようこそ」で表示済み。
+  for let i = 1, Math:min(tutorialTitle.len, tutorialText.len) - 1 {
+    Mk:dialog(tutorialTitle[i], PutText(tutorialText[i]))
+  }
+}
+
+var StopFollow = null
+var StopMainLoop = null
+var stopReaction = null
+
+@StopTimers() {
+  if StopMainLoop != null {
+    StopMainLoop()
+    StopMainLoop = null
+  }
+  if StopFollow != null {
+    StopFollow()
+    StopFollow = null
+  }
+  if stopReaction != null {
+    stopReaction()
+    stopReaction = null
+  }
+}
+
+// Encode Decode
+
+@Round(value, digit) {
+  var tmp = value * Math:pow(10, digit)
+  tmp = Math:round(tmp) / Math:pow(10, digit)
+  return tmp
+}
+
+// 引継ぎコードに記録する順序。過去の版で未収録の末尾項目は初期値で補う。
+let transferFields = [
+  'old', 'idle', 'fun', 'friendly', 'hungry', 'hungryTime', 'water',
+  'waterTime', 'mind', 'sadness', 'shiny', 'flower', 'np'
+]
+
+@ReadTransfer(numbers, separator, algorithm) {
+  let rng = Math:gen_rng(numbers[0].to_str(), { algorithm: algorithm })
+  let restored = Obj:copy(defParam)
+  for let i = 1, separator - 1 {
+    let point = numbers[i] / rng(1, 100)
+    if point < 0 || point > 1114111 || point != Math:floor(point) { return null }
+    restored.name = Join(restored.name, Str:from_codepoint(point))
+  }
+  let count = numbers.len - separator - 2
+  for let i, count {
+    let value = numbers[separator + 1 + i] / rng(1, 100)
+    if value != Math:floor(value) { return null }
+    Obj:set(restored, transferFields[i], value)
+  }
+  restored.checkSum = numbers[numbers.len - 1] / rng(1, 100)
+  if restored.checkSum != Math:floor(restored.checkSum) { return null }
+  return restored
+}
+
+@DecodeData(code) {
+  if (code == null || code.trim() == '') return null
+  let parts = code.trim().split(',')
+  let numbers = []
+  each let part, parts {
+    let token = part.trim()
+    let number = token.to_num()
+    if number == null || number.to_str() != token || Math:abs(number) > 9007199254740991 { break }
+    numbers.push(number)
+  }
+  let separator = numbers.index_of(-1)
+  let count = numbers.len - separator - 2
+  var candidate = null
+  if numbers.len == parts.len && separator >= 1 && count >= 1 && count <= transferFields.len {
+    // 旧版の許容差は 10 未満。両方式で読めた場合はチェックサムが近い方を使う。
+    var bestDifference = 10
+    each let algorithm, ['chacha20', 'rc4_legacy'] {
+      let restored = ReadTransfer(numbers, separator, algorithm)
+      if restored == null { continue }
+      let difference = Math:abs(SetSum(restored) - restored.checkSum)
+      if difference < bestDifference {
+        candidate = restored
+        bestDifference = difference
+        if difference == 0 { break }
+      }
+    }
+  }
+  if candidate == null {
+    Mk:dialog('データの読み込みに失敗しました。', `引継ぎコードが間違っていませんか？{Str:lf}解決しない場合ルル(@ruru@misskey.flowers)までご連絡ください。`, 'error')
+    return null
+  }
+  StopTimers()
+  param = candidate
+  Save()
+  nya = GetMeow()
+  Reload_Render(`<center>{GetName()}が帰ってきました！{Str:lf}{Str:lf}{Str:lf}{GetPostMfm()}{Str:lf}{Str:lf}{Str:lf}リロードしてください。</center>`)
+}
+
+@EncodeData() {
+  let snapshot = Obj:copy(param)
+  let seed = random(0, 65536)
+  let rng = Math:gen_rng(seed.to_str(), { algorithm: 'chacha20' })
+  let parts = [seed]
+  each let point, snapshot.name.to_unicode_codepoint_arr() {
+    parts.push(point * rng(1, 100))
+  }
+  parts.push(-1)
+  each let field, transferFields {
+    parts.push(Math:round(Obj:get(snapshot, field)) * rng(1, 100))
+  }
+  parts.push(SetSum(snapshot) * rng(1, 100))
+  let code = parts.map(@(n) { n.to_str() }).join(',')
+  StopTimers()
+  Reload_Render(`{code}{Str:lf}{Str:lf}{Str:lf}{PutText(gameData.saveCodeNotice)}`)
+}
+
+@SetSum(data) {
+  var sum = 0
+  each let point, data.name.to_unicode_codepoint_arr() { sum += point }
+  each let field, transferFields { sum += Math:round(Obj:get(data, field)) }
+  return sum
+}
+
+// にゃんぷっぷの動き
+
+@GetNyaPos() {
+  var tmp = { x: nyaPos.x, y: nyaPos.y }
+}
+
+@IdleUpdate(value) {
+  var loopTime = 60
+  var adjustValue = 18000
+
+  param.idle += value
+  if (param.idle < 0) param.idle = 0
+  if (value < 0) return null
+
+  param.sadness += value
+
+  param.hungryTime += value
+  param.waterTime += value
+
+  var vf = -1 * loopTime / adjustValue * Math:floor(param.idle / loopTime)
+  if (param.friendly < 100) {
+    vf = vf * 1.2
+  } else if (param.friendly > 400) {
+    vf = vf / 2
+  }
+
+  if (param.hungry < 1) {
+    vf = vf * 1.5
+  }
+  if (param.water < 1) {
+    vf = vf * 1.3
+  }
+
+  var vh = -2 * loopTime / adjustValue * Math:floor(param.hungryTime / loopTime)
+  var vw = -3 * loopTime / adjustValue * Math:floor(param.waterTime / loopTime)
+  if (Date:month() == 7 || Date:month() == 8) {
+    vw = vw * 1.2
+  }
+
+  param.idle = param.idle % loopTime
+  param.hungryTime = param.hungryTime % loopTime
+  param.waterTime = param.waterTime % loopTime
+
+  ParamUpdate(vf, vf * 60, vh, vw)
+}
+
+var nadeCount = 0
+var awwing = false
+
+@SelectFood(food){
+  cursor = cursorText[food.cursor]
+  selectedFood = food
+}
+@GetFood(food){
+  cursor = cursorText[food.cursor]
+  ParamUpdate(food.friendly, 0, food.hungry, food.water)
+}
+
+@NyonClick() {
+  SetAir(-1, -1)
+  if (CheckSeq()) return null
+  var nowMind = param.mind
+
+  if (present4u) {
+    param.flower += 1
+    ParamUpdate(0, 0, 0, 0)
+  }
+  else if (!sleeping) {
+    if (mode == hand.pet) {
+      if (param.fun >= 30) nadeCount += 1
+      ParamUpdate(10, 6, 0, 0)
+    }
+    else if (mode == hand.food) {
+      if (param.hungry < 10) {
+        GetFood(selectedFood)
+        // ParamUpdate(8, 0, 4, -1)
+      }
+    }
+    else if (mode == hand.water) {
+      if (param.water < 10) {
+        ParamUpdate(4, 0, 0, 4)
+      }
+    }
+  }
+
+  awwing = true
+  nuiHugging = false
+  nya = GetMeow()
+
+  stopReaction = Async:timeout(1000, @(){
+    stopReaction = null
+    sleeping = false
+    present4u = false
+    awwing = false
+    param.mind = nowMind
+    nya = GetMeow()
+  })
+
+  IdleUpdate(-1 * param.idle)
+}
+
+var following = false
+@StartFollow() {
+  if (CheckSeq() || sleeping || param.friendly < -20) return null
+  following = true
+  StopFollow = Async:interval(33, @(){
+    SetNyaPos((playerPos.x - nyaPos.x) / 30, (playerPos.y - nyaPos.y) / 30)
+    UiUpdate('nya', GetNyaMfm(`$[bounce.speed=0.5s {nya}]`))
+    if (GetDistance() < 0.8) {
+      StopFollow()
+      StopFollow = null
+      IdleUpdate(-10)
+      ParamUpdate(4, 1, -0.1, -0.3)
+      nya = GetMeow()
+      following = false
+    }
+  })
+}
+
+// General
+
+@CheckSeq() { // 行動中の場合動かなくする…？:thinking:
+  return following || isUpdating || awwing
+}
+
+// 文字列の結合
+@Join(s1, s2) {
+  return `{s1}{s2}`
+}
+
+// クリックイベントでカーソルをセット
+@SetCursor(id) {
+  if (CheckSeq()) return null
+  var index = id.split('i')
+  playerPos.x = index[0].to_num()
+  playerPos.y = index[1].to_num()
+  SetAir(playerPos.x, playerPos.y)
+}
+
+var isUpdating = false
+// 画面を生成
+@SetAir(cx, cy) {
+  if (CheckSeq()) return null
+  isUpdating = true
+
+  view = ''
+  for let i, w {
+    for let j, h {
+      var chara = `{air}`
+      // 引数位置にカーソルを置く
+      if (j == cx && i == cy) { 
+        chara = `{cursor}`
+      }
+      view = Join(view, `$[clickable.ev={j}i{i} {chara}]`)
+    }
+    view = Join(view, Str:lf)
+  }
+  view = `<small>{view}</small>`
+  UiUpdate('view', view)
+  isUpdating = false
+}
+
+// ビューのMFM更新
+@UiUpdate(key, text) {
+  if (Ui:get(key) == null) return null
+  Ui:get(key).update({
+    text: `<center>{text}</center>`
+  })
+/*
+  Ui:get('param').update({
+    text: `{param}`
+  })
+*/
+}
+
+@NameUpdate(text) {
+  if (text == '' || text == null) {
+    text = 'にゃんぷっぷー'
+  }
+  Ui:get('name').update({
+    text: `<small>なまえ : <b>$[clickable.ev=name {text}]</b></small>`
+  })
+  Save()
+}
+
+@GetParamText(value, step, icon) {
+  var text = ''
+  for let i, Math:floor(value / step) {
+    text = Join(text, icon)
+  }
+  if (value % step >= step / 2) {
+    text = Join(text, `<small>{icon}</small>`)
+  }
+  return text
+}
+@GetLoveParamText() {
+  var text = ''
+  for let i, Math:floor(param.friendly / 1000) {
+    text = Join(text, '$[sparkle 💛]')
+  }
+  text = Join(text, GetParamText((param.friendly % 1000), 100, '❤'))
+  return `すき度 {text}`
+}
+@GetFlowerText() {
+  var text = ''
+  for let i, Math:floor(param.flower / 25) {
+    text = Join(text, '$[rainbow $[sparkle 💐]]')
+  }
+  for let i, Math:floor((param.flower % 25) / 5) {
+    text = Join(text, '💐')
+  }
+  for let i, (param.flower % 5) {
+    text = Join(text, '🌸')
+  }
+  return text
+}
+
+@ParamUpdate(vfri, vfun, vh, vw) {
+
+  var vs = 0
+
+  if (vfri < 0 || param.fun < 30) {
+    param.friendly += vfri
+    if (param.friendly < -30) param.friendly = -30
+  }
+
+  if (vfun < 0) nadeCount = 0
+  
+  param.fun += vfun
+  if (param.fun > 30) param.fun = 30
+  if (param.fun < 0) param.fun = 0
+
+  if (vfri > 0) {
+    vs -= vfri * 1000
+  }
+
+  param.hungry += vh
+  if (vh > 0) {
+    param.hungryTime = 0
+    vs -= vh * 500
+  }
+  param.water += vw
+  if (vw > 0) {
+    param.waterTime = 0
+    vs -= vw * 500
+  }
+
+  if (vs < 0) {
+    if (param.sadness - vs <= 129600) {
+      param.sadness = 0
+    } else {
+      param.sadness += vs
+    }
+  }
+  
+  if (param.hungry > 10) param.hungry = 10
+  if (param.hungry < 0) param.hungry = 0
+  if (param.hungryTime < 0) param.hungryTime = 0
+  if (param.water > 10) param.water = 10
+  if (param.water < 0) param.water = 0
+  if (param.waterTime < 0) param.waterTime = 0
+
+  if (vfri > 0 && vh > 0) param.old += vfri / 2 + vh * 30
+
+  //var paramText = 'すき　 '
+  //paramText = Join(paramText, GetParamText(param.friendly, 100, '❤'))
+  var paramText = GetLoveParamText()
+  paramText = Join(paramText, `{Str:lf}あそび `)
+  paramText = Join(paramText, GetParamText(param.fun, 6, '🎵'))
+  paramText = Join(paramText, `{Str:lf}おなか `)
+  paramText = Join(paramText, GetParamText(param.hungry, 2, '🍔'))
+  paramText = Join(paramText, `{Str:lf}おみず `)
+  paramText = Join(paramText, GetParamText(param.water, 2, '🥛'))
+  if (param.flower > 0) {
+    paramText = Join(paramText, `{Str:lf}{GetFlowerText()}`)
+  }
+
+  Ui:get('parameter').update({
+    text: `<small>{paramText}</small>`
+  })
+
+  Save()
+}
+
+
+@SetMoney(value) {
+  param.np += value
+  if (param.np < 0) param.np = 0
+  Ui:get('money').update({
+    text: `もってるぽいんと: {param.np} NP`
+  })
+
+  Save()
+}
+
+@UserInput(message, error) {
+  var line = readline(`{message}`)
+  if (line == '' || line == null) {
+    Mk:dialog('', `{error}`, 'error')
+    return null
+  }
+  return line
+}
+
+@GetMoneyFromKey(pass, key) {
+  var tmp = ''
+
+  var nowTime = ''
+  tmp = `{Math:floor(Date:now() / 1000)}`
+  for let i = 3, tmp.len - 3 {
+    nowTime = `{nowTime}{tmp.pick(i)}`
+  }
+
+  let random = Math:gen_rng(`{pass}`)
+
+  var prevTime = ''
+  tmp = `{Math:ceil(key.to_num() / random(1, 65536))}`
+  for let i, 7 {
+    prevTime = `{prevTime}{tmp.pick(i)}`
+  }
+
+  if (Math:abs(nowTime.to_num() - prevTime.to_num()) > 300) {
+    Mk:dialog('認証えらー', `✤暗証番号を間違えていませんか？{Str:lf}✤認証キー発行から5分以上経過していませんか？`, 'error')
+    return null
+  }
+  
+  var output = ''
+  for let i = 7, tmp.len - 7 {
+    output = `{output}{tmp.pick(i)}`
+  }
+  return output.to_num()
+}
+
+@Draw() {
+  var drawDate = Mk:load('drawDate')
+  if (drawDate != null) {
+    var tmp = Date:now() - drawDate
+    if (tmp < 300000) {
+      Mk:dialog('NPは5分に1回だけ引き出せます！', `前回の引き出しから5分経っていないようです。あと{5 - Math:floor(tmp / 60000)}分おまちください！`, 'error')
+      return null
+    }
+  }
+  
+  var key = UserInput('認証キーを入れてください', gameData.noEntryNotice)
+  if (key == null) return null
+  
+  var pass = UserInput('暗証番号を入力してください', gameData.noEntryNotice)
+  if (pass == null) return null
+
+  var inNp = GetMoneyFromKey(pass, key)
+  Mk:dialog('', `{inNp}, NP引き出しました！`)
+  Mk:save('drawDate', Date:now())
+  SetMoney(inNp)
+}
+
+//UI 
+
+// https://misskey.io/notes/9qhrtdc9zue10edh
+@del(L, n){
+  return L.slice(0, n).concat(L.slice(n+1, L.len))
+}
+
+@shuffle(L){
+  var L2 = []
+  for L.len {
+    var ined = Math:rnd(0, L.len-1)
+    L2.push(L[ined])
+    L = del(L, ined)
+  }
+  return L2
+}
+
+
+
+
+@ChangeMode(id) {
+  buttonText = ''
+  for let i, buttonValue.len {
+    var tmp = `$[fg.color={buttonValue[i].color} {buttonValue[i].name}]`
+    if (id == i) {
+      tmp = Join('▷', tmp)
+      tmp = `**{tmp}**`
+    } else {
+      tmp = Join('　', tmp)
+      tmp = `$[clickable.ev={i} {tmp}]`
+    }
+    buttonText = Join(buttonText, tmp)
+    
+    if (i == 2) buttonText = Join(buttonText, `{Str:lf}`)
+  }
+
+  Ui:get('buttons').update({
+    text: `<center>$[scale.x=1.5,y=1.5 {buttonText}]</center>`
+  })
+
+  cursor = cursorText[id]
+
+  mode = id
+  if mode == 1 {
+    let choices = Obj:vals(foods)
+    SelectFood(choices[Math:rnd(0, choices.len - 1)])
+  }
+
+  awwing = false
+  nya = GetMeow()
+}
+
+
+@Tutorial_Render() {
+  Ui:render([
+    Ui:C:container({
+      align: 'center'
+      children: [
+        Ui:C:mfm({
+          text: '$[scale.x=0.8,y=0.8 :blobcat_pacifier:]'
+        })
+        Ui:C:textInput({
+          onInput: @(text){ param.name = text }
+          default: ''
+          caption: '人様に見せられなかったり付けたら可哀想な名前はやめましょう。(未定義の場合はデフォルト名になります)'
+        })
+        Ui:C:button({
+          text: '決定'
+          onClick: @() {
+            GetShiny()
+            Save()
+            Init()
+            GetTutorial()
+          }
+        })
+        Ui:C:mfm({ text: '' })
+        Ui:C:button({
+          text: '引継ぎデータの読み込み'
+          onClick: @() {
+            var inputCode = readline('引継ぎコードを入力してください')
+            if (inputCode == '' || inputCode == null) {
+              return null
+            }
+            DecodeData(inputCode)
+          }
+        })
+      ]
+  	})
+  ])
+}
+@Reload_Render(text) {
+  Ui:render([
+    Ui:C:mfm({ text: `{text}` })
+  ])
+}
+
+var noticeAppearing = false
+@AppearNotice() {
+  var noticeText = ''
+  if (!noticeAppearing) {
+    for let i, notices.len {
+      var n = notices[i]
+      var load_notice_key = Mk:load(`{n.key}`)
+      if (load_notice_key == null) {
+        noticeText = Join(noticeText, '$[tada 🆕] ')
+      }
+      noticeText = Join(noticeText, `**{n.title}**{Str:lf}`)
+      noticeText = Join(noticeText, `$[unixtime {n.key}]{Str:lf}`)
+      if (load_notice_key == null) {
+        for let j, n.text.len {
+          noticeText = Join(noticeText, `{n.text[j]}{Str:lf}`)
+        }
+      }
+
+      noticeText = `$[clickable.ev={i} {Join(noticeText, `{Str:lf}{Str:lf}`)}]` //`
+    }
+  }
+
+  noticeAppearing = !noticeAppearing
+
+  Ui:get('noticeText').update({ text: noticeText })
+}
+
+@Chira_Render() {
+  Async:timeout(4000, @() {
+    Init()
+  })
+  Ui:render([
+    Ui:C:mfm({
+      text: '$[x4 :ablobcatphotobomb:]'
+    })
+  ])
+}
+
+// レンダー
+@Home_Render() {
+  var postIcon = '$[tada.speed=0s 📮]' // 
+  each(let n, notices) {
+    if (Mk:load(`{n.key}`) == null) {
+      postIcon = `$[tada 📮<ﾅﾝｶｷﾃﾙﾖ!]`
+      break
+    }
+  }
+
+  Ui:render([
+    Ui:C:container({
+      children: [
+        Ui:C:mfm({ text: '' }, 'param')
+        Ui:C:mfm({
+          text: `$[clickable.ev=mail {postIcon}]`
+          onClickEv: @(id) {
+            AppearNotice()
+          }
+        })
+        Ui:C:mfm({
+          text: ''
+          onClickEv: @(id) {
+            var contents = ''
+            var n = notices[id.to_num()]
+            for let j, n.text.len {
+              contents = Join(contents, `{n.text[j]}{Str:lf}`)
+            }
+            Mk:save(`{n.key}`, true)
+            Mk:dialog(`{n.title}`, `{contents}`)
+          }
+        }, 'noticeText')
+        Ui:C:mfm({
+          text: ''
+          onClickEv: @(id) {
+            var newName = readline('新しい名前を入力してください')
+            if (newName == '' || newName == null) {
+              return null
+            }
+            param.name = newName
+            NameUpdate(GetName())
+          }
+
+        }, 'name')
+        Ui:C:mfm({ text: '' }, 'parameter')
+        Ui:C:mfm({
+          text: ''
+          onClickEv: @(id) {
+            SetCursor(id)
+            StartFollow()
+          }
+        }, 'view')
+        Ui:C:mfm({ 
+          text: ''
+          onClickEv: @(id) { 
+            NyonClick()
+          }
+        }, 'nya')
+        Ui:C:mfm({
+          text: ''
+          onClickEv: @(id) {
+            ChangeMode(id.to_num())
+          }
+        }, 'buttons')
+        Ui:C:mfm({ text: `{Str:lf}` })
+      ]
+    })
+
+    Ui:C:container({
+      align: 'center'
+      children: [
+        Ui:C:postFormButton({
+          text: "共有"
+          primary: true
+          rounded: true
+          form: {text: `#にゃんぷっぷーとあそぼう {Str:lf}{THIS_URL}`}
+        }, 'postButton')
+
+        Ui:C:mfm({text: ''}, 'money')
+        Ui:C:button({
+	      	text: 'にゃんぽいんと引き出し'
+	      	onClick: Draw
+          primary: true
+          disabled: true
+	      })
+        
+        Ui:C:button({
+          text: '育て方の説明を聞く'
+          onClick: GetTutorial
+        })
+        Ui:C:buttons({
+            buttons: [
+            {
+              text: '引継ぎコード'
+              onClick: @() {
+                if (Mk:confirm('引継ぎコードを発行しますか？', `{GetName()}とはお別れにはなりませんが、ゲームの再開にはリロードが必要です。`)) {
+                    EncodeData()
+                }
+              }
+            }
+            {
+              text: 'データ引継ぎ'
+              onClick: @() {
+                if (!Mk:confirm('データを引継ぐ', `引継ぎコードを入力してあなたの育てていた:nyanpuppu:を呼び出しますか？$[fg 引継ぎに成功したら{GetName()}とはお別れになります！]`)) return null
+                var inputCode = readline('引継ぎコードを入力してください')
+                if (inputCode == '' || inputCode == null) return null
+                DecodeData(inputCode)
+              }
+            },
+            {
+              text: '記録する'
+              onClick: @() {
+                Save()
+                Mk:dialog(`{GetName()}の状態を記録`, "記録が完了しました！")
+              }
+            }
+          ]
+        })
+        Ui:C:mfm({ text: `{Str:lf}{Str:lf}{Str:lf}` })
+        Ui:C:postFormButton({
+				text: "捜索をお願いする"
+				rounded: true
+				primary: false
+				form: {
+					cw: "にゃんぷっぷーとあそぼう (捜索依頼)"
+					text: `@ruru@mi.ruruke.moe @ruru_bot :nyanpuppu:がいなくなりました`
+				}
+			})
+        Ui:C:button({
+          text: 'お別れ'
+          onClick: @() {
+            var nowName = GetName()
+            var question = false
+            for let i, gameData.deleteCaution.len {
+                question = Mk:confirm('警告',`{PutText(gameData.deleteCaution[i])}` , 'warning')
+                if !question {
+                  break
+                }
+            }
+            if (question) {
+              StopTimers()
+              Mk:save('parameter', null)
+              Mk:save('tutorial', null)
+              Reload_Render('リロードしてください。')
+              Mk:dialog(`{nowName}とお別れしました。`, `楽しかったね`)
+            }
+          }
+        })
+/*
+        Ui:C:button({
+          text: '半日飛ばす'
+          onClick: @() {
+            IdleUpdate(43200)
+            param.old += 43200
+          }
+        })
+*/
+      ]
+  	})
+  ])
+}
+// 画面生成
+Init()
