@@ -2,6 +2,8 @@
 
 にゃんぷっぷーに名前をつけて、なでたり、ごはんや水をあげたりして育てる Misskey Play です。原作の公開者は `@ruruke@misskey.io` で、作品には「代理で運用しております」と記載されています。[Misskey.io の原作](https://misskey.io/play/9p3itbedgcal048f)
 
+このスクリプトは、瑠々華さんの「にゃんぷっぷーとあそぼう！」をフォークしたものです。権利は瑠々華さん（@ruruke）に帰属します。[瑠々華さんのプロフィール](https://misskey.io/@ruruke)
+
 ## 使い方
 
 1. [main.is](main.is) の先頭行 `/// @ 1.2.1` を含む全文を Misskey.io の Play 編集画面のスクリプト欄に貼り付けます。
