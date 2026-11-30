@@ -6,9 +6,39 @@
 
 ## 使い方
 
-1. [main.is](main.is) の先頭行 `/// @ 1.2.1` を含む全文を Misskey.io の Play 編集画面のスクリプト欄に貼り付けます。
+1. [Misskey.io のフォーク版](https://misskey.io/play/au7fq2u07vby0dj6)を開きます。自分で設置する場合は、[main.is](main.is) の先頭行 `/// @ 1.2.1` を含む全文を Play 編集画面のスクリプト欄に貼り付けます。
 2. 初めて遊ぶときは名前を入力して「決定」を押します。「あそび」「ごはん」「おみず」を選んで猫をクリックするとお世話ができます。盤面をクリックすると猫がその位置を追いかけます。
 3. 育成状態は同じブラウザーの同じ Play に保存されます。別の Play や端末へ移すときは、元の作品で「引継ぎコード」を発行し、移行先の初期画面で「引継ぎデータの読み込み」を選びます。
+
+## 原作が起動しないときのデータ引継ぎ
+
+原作で `Syntax error` が出ても、**遊んでいた端末・ブラウザー・プロファイルにセーブが残っていれば**、作者の操作や引継ぎコードなしで猫を移せます。原作とフォークはどちらも `https://misskey.io` のローカルストレージを使い、Play ID ごとに別のキーへ保存します。[Misskey の Play ID の扱い](https://github.com/misskey-dev/misskey/blob/develop/packages/frontend/src/pages/flash/flash.vue) · [Misskey.io の保存処理](https://github.com/MisskeyIO/misskey/blob/main/packages/frontend/src/aiscript/api.ts)
+
+### 1. セーブのあるブラウザーで保存場所を開く
+
+普段のウインドウで原作を遊んでいた方は、**同じプロファイルの通常ウインドウ**を使ってください。新しく開いたシークレット／プライベートウインドウには通常ウインドウのログイン状態やセーブは引き継がれず、そこで同じアカウントにログインしても元の猫は表示されません。
+
+通常ウインドウで原作やフォークを実行中なら、そのタブを閉じてから[フォーク版](https://misskey.io/play/au7fq2u07vby0dj6)を開き、**「Play」を押す前の画面**で次の操作をします。原作をプライベートモードで遊び、そのセーブがまだ開いているタブにある場合は、**そのタブを閉じずに**同じタブでフォークのURLへ移動してください。
+
+| デスクトップブラウザー | ローカルストレージの開き方 | 新しい行の作り方 |
+| --- | --- | --- |
+| Google Chrome | ページを右クリック →「検証」→「アプリケーション」→「ローカル ストレージ」→ `https://misskey.io` | 表の空白部分をダブルクリック。[Chrome 公式ガイド](https://developer.chrome.com/docs/devtools/storage/localstorage?hl=ja) |
+| Firefox | ページを右クリック →「調査」→「ストレージ」→「ローカルストレージ」→ `https://misskey.io`。コンテナータブで遊んでいた場合は同じコンテナーを使います。 | 表の「＋」を押し、できた行の名前と値をダブルクリックして編集。[Firefox 公式ガイド](https://firefox-source-docs.mozilla.org/devtools-user/storage_inspector/local_storage_session_storage/index.html) |
+| Safari（Mac） | Safari →「設定」→「詳細」で「Webデベロッパ用の機能を表示」をオン。「開発」→「Webインスペクタを表示」→「ストレージ」→「ローカルストレージ」→ `misskey.io` | 表の末尾の空行をダブルクリック。[Apple の開発メニューガイド](https://support.apple.com/ja-jp/guide/safari/sfri20948/mac) · [表の編集方法](https://developer.apple.com/library/archive/documentation/AppleApplications/Conceptual/Safari_Developer_Guide/ResourcesandtheDOM/ResourcesandtheDOM.html) |
+
+### 2. 原作の値を控え、フォークのキーにコピーする
+
+| 保存項目 | 読み取り元（原作） | 書き込み先（フォーク） |
+| --- | --- | --- |
+| 名前・育成値・花・NP | `aiscript:flash:9p3itbedgcal048f:parameter` | `aiscript:flash:au7fq2u07vby0dj6:parameter` |
+| 初期設定を済ませた印 | `aiscript:flash:9p3itbedgcal048f:tutorial` | `aiscript:flash:au7fq2u07vby0dj6:tutorial` |
+
+1. 表で原作の ID `9p3itbedgcal048f` を探します。`parameter` の**値のセル**をダブルクリックし、セル内を全選択してコピーし、Esc で編集を閉じます。手元のプレーンテキストファイルに控え、先頭の `{` から末尾の `}` まであり、`"name"` が自分の猫の名前（おまかせなら空文字）であることを確認します。`tutorial` の値も控えます。通常は `true` です。
+2. フォーク側に同名の項目があれば、上書きすると今の猫が入れ替わります。先にその2つの値も「フォーク移行前」と分かる別のファイルに控えてください。元に戻すときは、この控えをフォーク側の同じ2行に書き戻せます。
+3. 検索フィルターを外し、上表の**書き込み先**のキーを使います。すでにある行は値だけを編集し、ない行は新しく作ります。`parameter` に原作の値を丸ごと貼り付け、次に `tutorial` へ `true`（半角、引用符なし）を入力します。各値を Enter で確定し、2行ともフォークの ID になっていることを確認します。原作側のキーと値はそのまま残します。
+4. フォークのページを再読み込みし、「Play」を押します。育成画面で名前・花・NPを確認できたら、「引継ぎコード」を発行して手元に保管できます。長期間遊んでいなかった場合は、再開時の時間経過で満腹度や親密度が変わります。
+
+**名前をつける初期画面が出たら**、「決定」を押す前にページを再読み込みし、移行先の2行のキーと値を見直してください。原作の `parameter` が見つからない、または値が `null` のときは、移行先に書き込まず、以前使った端末やプロファイル、手元の引継ぎコードを確認してください。サイトデータを消去していて控えもない場合、Misskey.io にログインし直してもセーブは復元できません。
 
 ## 互換性
 
@@ -43,7 +73,9 @@ npm --prefix plays/nyanpuppu/tests test
 
 2026-12-01 に、ローカルの AiScript 1.2.1 と Misskey の UI 実装で、新規開始、説明書、お世話、追従、改名、保存・再開を確認しました。原作の発行処理を 0.19.0 と 1.2.1 で実行し、どちらのコードからも絵文字入りの名前と育成値を復元できました。改修前後の育成計算は、親密度、満腹度、経過時間、夏季の水分消費を組み合わせた 4,224 回の比較で一致しました。
 
-Misskey.io のブラウザーでは原作のデータ Page の表示を確認しました。修正版の実サーバー上での起動は未確認です。
+README 記載の2組のキーを使ったローカルの移行テストでは、原作のテスト用セーブから「ミケ🐾」、42 NP、花6個を復元できました。原作の値の保持、フォーク側の移行前の値への書き戻し、`tutorial` をコピーし忘れた場合の初期画面も確認しました。
+
+Misskey.io では原作のデータ Page とフォークの「Play」ボタンがある画面まで確認しました。3ブラウザーでの実データの移行は未検証です。
 
 <details>
 <summary>旧版の引継ぎを試すためのサンプル</summary>
