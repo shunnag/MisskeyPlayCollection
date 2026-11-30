@@ -46,6 +46,34 @@
 
 表情・説明書・お知らせは、起動時に原作の公開 Page から取得します。ブロックの順序が変わった場合や、セクションに移った場合も内容から識別します。必要なデータを読み取れないときは、保存データを書き換える前にメッセージを表示します。[原作のデータ Page](https://misskey.io/@ruruke/pages/1706593351064)
 
+## データPageのバックアップと移行
+
+このPageには、にゃんぷっぷーの表情に使う絵文字名、親密度ごとのセリフ、育て方の説明、お知らせが入っています。育成セーブは各プレイヤーのブラウザーに保存されます。以下の作業は作品の管理者が一度行えば済みます。
+
+### 手元にバックアップする
+
+リポジトリのルートで次を実行します。Python 3 の標準ライブラリを使い、公開APIから原作の本文ブロックとPage設定を取得します。ログインやAPIトークンは不要です。[Misskey の pages/show](https://github.com/misskey-dev/misskey/blob/develop/packages/backend/src/server/api/endpoints/pages/show.ts)
+
+```sh
+python3 plays/nyanpuppu/scripts/backup-page.py
+```
+
+保存先は実行後に表示されます。`plays/nyanpuppu/backups/` に毎回別名のJSONができるので、手元のバックアップにも保管してください。このフォルダのJSONはGitの対象外です。2026-12-01 取得分はテキスト2ブロックで、表情20種、説明10項目、お知らせ9件を確認しました。カスタム絵文字の画像はMisskey.ioから表示されるため、JSONに入るのは絵文字名です。
+
+### 自分のPageに移す
+
+1. **作成用のデータを準備します。** 下の `backup` に実際のファイル名を指定します。`jq` はローカルで、本文ブロックを保持したまま、新しいPage用のJSONを表示します。原作へのリンクと権利表記を概要に入れています。
+
+   ```sh
+   backup='plays/nyanpuppu/backups/nyanpuppu-page-2026-12-01.json'
+   jq '{title: "にゃんぷっぷーとあそぼう！ データ", name: "nyanpuppu-data",
+        summary: ("原作 " + .sourceUrl + " ／ 権利は瑠々華さん（@ruruke）に帰属します。"),
+        content, variables, script, font, alignCenter, hideTitleWhenPinned}' "$backup"
+   ```
+
+2. **自分のアカウントでPageを作ります。** Misskey.io の「APIコンソール」で Endpoint を `pages/create` にし、Params に手順1の出力を貼り付けます。「With credential」をオンにして「Send」を押すと自分のアカウントに新しいPageが作成されます。公開後に `https://misskey.io/@自分のユーザー名/pages/nyanpuppu-data` を開き、本文が表示されることを確認します。[Misskey.io のAPIコンソール](https://misskey.io/api-console) · [pages/create の仕様](https://github.com/misskey-dev/misskey/blob/develop/packages/backend/src/server/api/endpoints/pages/create.ts)
+3. **公開中のフォークの参照先を切り替えます。** `main.is` の先頭付近にある `sourcePage` の `username` を自分のユーザー名（`@` なし）、`name` を新しいPageのURL末尾に変更します。**今のフォークのPlayを編集**して保存すれば、Play ID が保たれ、プレイヤーは同じセーブで再開できます。「育て方の説明を聞く」と郵便受けで表示を確認してください。元に戻すときは `{ username: 'ruruke', name: '1706593351064' }` を指定します。[フォーク版のPlay](https://misskey.io/play/au7fq2u07vby0dj6)
+
 ## Misskey の更新に追従するとき
 
 配布するファイルは `main.is` の1本で、ビルドは不要です。変更する機能に応じて次の箇所を確認してください。
