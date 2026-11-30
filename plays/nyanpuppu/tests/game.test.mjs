@@ -128,12 +128,12 @@ test('新規育成、3つのお世話、改名、共有、手紙、追従', asyn
   await app.event('view', '7i7');
   for (let i = 0; i < 120 && app.stored.parameter.friendly === prior; i++) await app.advance(33);
   assert.equal(app.stored.parameter.friendly, prior + 4);
-  app.inputs.push('猫🐈');
+  app.inputs.push('にゃんぷっぷー🌸');
   await app.event('name', 'name');
-  assert.match(app.post().text, /猫🐈/);
+  assert.match(app.post().text, /にゃんぷっぷー🌸/);
   assert.match(app.post().text, /https:\/\/misskey.io\/play\/test/);
   await app.event('mail', 'mail');
-  assert.match(app.text('noticeText'), /猫🐈/);
+  assert.match(app.text('noticeText'), /にゃんぷっぷー🌸/);
   await app.event('noticeText', '0');
   assert.equal(app.stored['123'], true);
   assert.doesNotMatch(app.text('mail'), /ﾅﾝｶｷﾃﾙﾖ/);
@@ -183,7 +183,7 @@ test('発行したコードから別の Play で再開できる', async t => {
   });
 });
 
-test('寝ている猫を起こすと、1秒後に通常の表情に戻る', async t => {
+test('寝ているにゃんぷっぷーを起こすと、1秒後に通常の表情に戻る', async t => {
   const app = await launch(t, { stored: returningPet(startTime) });
   for (let i = 0; i < 21; i++) await app.advance(1000);
   assert.match(app.text('nya'), /:sleep:/);
