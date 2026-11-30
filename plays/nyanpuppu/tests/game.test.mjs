@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { setImmediate } from 'node:timers/promises';
 import test from 'node:test';
+import { runInNewContext } from 'node:vm';
 import { Interpreter, Parser, utils, values } from '@syuilo/aiscript';
 
 const source = readFileSync(new URL('../main.is', import.meta.url), 'utf8');
@@ -104,6 +105,59 @@ function returningPet(now, overrides = {}) {
     parameter: { name: 'タマ', old: 60, hungry: 8, water: 8, prevLogin: now / 1000, ...overrides },
   };
 }
+
+test('Safariの復元処理は空のフォークだけにコピーし、既存セーブで再開できる', async t => {
+  const shortcut = readFileSync(new URL('../scripts/restore-safari-save.js', import.meta.url), 'utf8');
+  const original = 'aiscript:flash:9p3itbedgcal048f:parameter';
+  const fork = 'aiscript:flash:au7fq2u07vby0dj6:';
+  const url = 'https://misskey.io/play/au7fq2u07vby0dj6';
+  const raw = JSON.stringify(returningPet(startTime, { name: 'ミケ🐾', np: 42 }).parameter);
+  const entries = new Map([[original, raw]]);
+  const localStorage = {
+    getItem: key => entries.get(key) ?? null,
+    setItem: (key, value) => entries.set(key, value),
+  };
+  function run(address = url, storage = localStorage) {
+    let result;
+    runInNewContext(shortcut, {
+      location: new URL(address), localStorage: storage, completion: value => { result = value; },
+    });
+    return result;
+  }
+
+  assert.match(run('https://misskey.io/play/9p3itbedgcal048f'), /開始前/);
+  assert.match(run(url.replace('misskey.io', 'example.com')), /開始前/);
+  for (const invalid of [null, 'null', '{}', 'invalid JSON']) {
+    entries.set(original, invalid);
+    run();
+    assert.equal(entries.size, 1);
+  }
+  entries.set(original, raw);
+  const resident = JSON.stringify(returningPet(startTime).parameter);
+  entries.set(fork + 'parameter', resident);
+  assert.match(run(), /中止/);
+  assert.equal(entries.get(fork + 'parameter'), resident);
+  entries.delete(fork + 'parameter');
+
+  const interrupted = {
+    ...localStorage,
+    setItem(key, value) {
+      if (key === fork + 'tutorial') throw new Error('storage full');
+      localStorage.setItem(key, value);
+    },
+  };
+  assert.match(run(url, interrupted), /失敗/);
+  assert.equal(entries.has(fork + 'tutorial'), false);
+  assert.match(run(), /コピーしました/);
+  assert.match(run(), /コピー済み/);
+  assert.equal(entries.get(original), raw);
+  assert.equal(entries.get(fork + 'parameter'), raw);
+  const app = await launch(t, { stored: {
+    parameter: JSON.parse(entries.get(fork + 'parameter')), tutorial: JSON.parse(entries.get(fork + 'tutorial')),
+  } });
+  assert.match(app.text('name'), /ミケ🐾/);
+  assert.match(app.text('money'), /42 NP/);
+});
 
 test('新規育成、3つのお世話、改名、共有、手紙、追従', async t => {
   const app = await launch(t);

@@ -10,6 +10,34 @@
 2. 初めて遊ぶときは名前を入力して「決定」を押します。「あそび」「ごはん」「おみず」を選んでにゃんぷっぷーをクリックするとお世話ができます。盤面をクリックすると、その位置まで追いかけてきます。
 3. 育成状態は同じブラウザーの同じ Play に保存されます。別の Play や端末へ移すときは、元の作品で「引継ぎコード」を発行し、移行先の初期画面で「引継ぎデータの読み込み」を選びます。
 
+## スマートフォンで引き継ぐ
+
+**引継ぎコードを持っている場合**は、移行先のスマートフォンで[フォーク版](https://misskey.io/play/au7fq2u07vby0dj6)を開き、「Play」→「引継ぎデータの読み込み」を選びます。コードを貼り付け、「帰ってきました！」と表示されたら再読み込みします。iPhoneとAndroidの間でも使えます。フォークで既に育てている場合は、先にそちらの「引継ぎコード」を控え、再読み込みしてから「データ引継ぎ」を選んでください。
+
+**コードがなく、原作が起動しない場合**は、以前遊んだスマートフォンに残るセーブを使います。普段Safariで遊んでいたら同じSafariのプロファイル、ホーム画面に追加したMisskeyから遊んでいたらそのWebアプリを開いてください。同じアカウントでも、別のブラウザーやアプリからは元のセーブが見えないことがあります。
+
+### iPhoneのSafariだけでコピーする
+
+原作をSafariで遊び、フォーク側がまだ空のときに使える方法です。以下のスクリプトは端末内で原作の育成データを読み、フォークの保存先にコピーします。元の値を保持し、フォークに別の育成記録があれば停止します。コピー処理はテスト用データで検証済みです。実機のショートカットでの動作は未確認です。
+
+1. 「ショートカット」で新規ショートカットを作り、詳細で「共有シートに表示」をオンにします。受け取る入力を「SafariのWebページ」にします。
+2. 「WebページでJavaScriptを実行」を追加し、入力に「ショートカットの入力」を指定します。初期コードを[復元用スクリプト](scripts/restore-safari-save.js)の全文に置き換え、その下に「結果を表示」を追加します。スクリプト実行がオフの場合は、設定の「アプリ」→「ショートカット」→「詳細」から「スクリプトの実行を許可」をオンにします。[Appleの設定・使い方](https://support.apple.com/guide/shortcuts/apdb71a01d93/ios)
+3. 同じSafariで原作・フォークの実行を止め、[フォーク版](https://misskey.io/play/au7fq2u07vby0dj6)の「Play」を押す前に、Safariの共有ボタンから作成したショートカットを実行します。プライベートタブにしかセーブがない場合は、そのタブを閉じずにフォークのURLへ移動します。
+4. 「コピーしました」または「コピー済みです」と出たら、ページを再読み込みして「Play」を押します。にゃんぷっぷーの名前とNPを確認して「引継ぎコード」を発行すれば、次回からはコードだけで移せます。初期画面が出たら「決定」を押す前に、元のブラウザーとプロファイルを確認してください。
+
+### パソコンからスマートフォンのセーブを取り出す
+
+原作を遊んだスマートフォンのブラウザーでフォークの開始前の画面を開き、自分のパソコンとデータ通信対応のUSBケーブルで接続します。ホーム画面のWebアプリから遊んでいた場合は、開発ツールでもそのWebアプリを選びます。
+
+| 原作を遊んだ環境 | パソコンでスマートフォンのタブを開く方法 |
+| --- | --- |
+| Android・Chrome | Androidの開発者向けオプションで「USBデバッグ」をオンにし、接続を許可します。パソコンのChromeで `chrome://inspect/#devices` を開き、「Discover USB devices」→ 端末のMisskey.ioタブの「inspect」を選びます。[Googleの手順](https://developer.chrome.com/docs/devtools/remote-debugging/) |
+| Android・Firefox | Androidの「USBデバッグ」とFirefoxの「USB経由でリモートデバッグ」をオンにします。パソコンのFirefoxで `about:debugging` →「セットアップ」からUSBデバイスを有効にし、端末に接続してMisskey.ioのタブの「調査」を選びます。[Mozillaの手順](https://firefox-source-docs.mozilla.org/devtools-user/about_colon_debugging/index.html) |
+| iPhone・Safari | iPhoneの「設定」→「アプリ」→「Safari」→「詳細」→「Webインスペクタ」をオンにします。接続したMacを信頼し、MacのSafariで「開発」→ iPhone名 → 対象のタブまたはホーム画面のWebアプリを選びます。[Appleの手順](https://developer.apple.com/documentation/safari-developer-tools/inspecting-ios) |
+| iPhone・Chrome | iOS 16.4以降・Chrome 115以降では、iPhoneのChromeで「設定」→「コンテンツの設定」→「Web Inspector」をオンにしてChromeを再起動し、MacのSafariの「開発」からiPhoneのChromeタブを選べます。[Googleの手順](https://developer.chrome.com/blog/debugging-chrome-on-ios) |
+
+開いた開発ツールで `https://misskey.io` のローカルストレージを選び、[原作とフォークの2つのキーをコピーする手順](#copy-play-save)に進みます。操作対象はスマートフォンの保存先です。フォークの既存データを先に控え、コピー後の再読み込みと「Play」はスマートフォンで行ってください。iPhoneのFirefoxなど他のアプリでは、Macの「開発」にそのアプリのタブが表示される場合に同じ操作ができます。[Appleのアプリ内コンテンツの説明](https://developer.apple.com/documentation/safari-developer-tools/inspecting-ios)
+
 ## 原作が起動しないときのデータ引継ぎ
 
 原作で `Syntax error` が出ても、**遊んでいた端末・ブラウザー・プロファイルにセーブが残っていれば**、作者の操作や引継ぎコードなしで、育てていたにゃんぷっぷーを引き継げます。原作とフォークはどちらも `https://misskey.io` のローカルストレージを使い、Play ID ごとに別のキーへ保存します。[Misskey の Play ID の扱い](https://github.com/misskey-dev/misskey/blob/develop/packages/frontend/src/pages/flash/flash.vue) · [Misskey.io の保存処理](https://github.com/MisskeyIO/misskey/blob/main/packages/frontend/src/aiscript/api.ts)
@@ -25,6 +53,8 @@
 | Google Chrome | ページを右クリック →「検証」→「アプリケーション」→「ローカル ストレージ」→ `https://misskey.io` | 表の空白部分をダブルクリック。[Chrome 公式ガイド](https://developer.chrome.com/docs/devtools/storage/localstorage?hl=ja) |
 | Firefox | ページを右クリック →「調査」→「ストレージ」→「ローカルストレージ」→ `https://misskey.io`。コンテナータブで遊んでいた場合は同じコンテナーを使います。 | 表の「＋」を押し、できた行の名前と値をダブルクリックして編集。[Firefox 公式ガイド](https://firefox-source-docs.mozilla.org/devtools-user/storage_inspector/local_storage_session_storage/index.html) |
 | Safari（Mac） | Safari →「設定」→「詳細」で「Webデベロッパ用の機能を表示」をオン。「開発」→「Webインスペクタを表示」→「ストレージ」→「ローカルストレージ」→ `misskey.io` | 表の末尾の空行をダブルクリック。[Apple の開発メニューガイド](https://support.apple.com/ja-jp/guide/safari/sfri20948/mac) · [表の編集方法](https://developer.apple.com/library/archive/documentation/AppleApplications/Conceptual/Safari_Developer_Guide/ResourcesandtheDOM/ResourcesandtheDOM.html) |
+
+<a id="copy-play-save"></a>
 
 ### 2. 原作の値を控え、フォークのキーにコピーする
 
