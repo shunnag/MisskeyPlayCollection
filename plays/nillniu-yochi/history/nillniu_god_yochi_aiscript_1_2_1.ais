@@ -1,0 +1,286 @@
+/// @ 1.2.1
+
+// にっにう神予知 — AiScript 1.2.1+
+//
+// 元の「にっにうジェネレーター」と同じユーザーID・日付・乱数規則で
+// 各日の結果を再現し、次に「にっにう神」になる日を表示する。
+//
+// 元アプリにおける「にっにう神」の条件：
+// ・最初の抽選値が995～999（0.5%）
+// ・～の数は41～60
+//
+// 日付ごとの結果と、その日より後の次回「にっにう神」日を保存するため、
+// 一度判定した同じ日付は再計算しない。
+
+let PREDICTION_NAME = "にっにう神予知"
+
+let DAY_MS = 86400000
+let MAX_SEARCH_DAYS = 2000
+
+// 元アプリのシード規則・乱数方式・抽選規則を変更した場合は末尾の版を上げる。
+let CACHE_KEY = `nillniu_god_yochi:{USER_ID}:ymd:rc4-legacy:rule-v1`
+
+// -----------------------------------------------------------------------------
+// 日付
+// -----------------------------------------------------------------------------
+
+// 日付探索を正午から始め、夏時間の切り替え付近でも日付がずれにくくする。
+@getTodayAnchor() {
+  let year = Date:year()
+  let month = Date:month().to_str().pad_start(2, "0")
+  let day = Date:day().to_str().pad_start(2, "0")
+  let parsed = Date:parse(`{year}-{month}-{day}T12:00:00`)
+
+  if (Core:type(parsed) == "num") {
+    return parsed
+  }
+
+  return Date:now()
+}
+
+@getDayId(at) {
+  return Date:year(at) * 10000 + Date:month(at) * 100 + Date:day(at)
+}
+
+@formatDay(day_id) {
+  let year = Math:floor(day_id / 10000)
+  let month = Math:floor((day_id % 10000) / 100)
+  let day = day_id % 100
+
+  return `{year}年{month}月{day}日`
+}
+
+// -----------------------------------------------------------------------------
+// 元アプリの抽選再現
+// -----------------------------------------------------------------------------
+
+@drawNillniu(at) {
+  // 元アプリと同じシード文字列。
+  let seed = `{USER_ID}{Date:year(at)}{Date:month(at)}{Date:day(at)}`
+
+  // 元アプリはAiScript 0.18.0なので、当時と同じ乱数方式を明示する。
+  let random = Math:gen_rng(seed, {
+    algorithm: "rc4_legacy"
+  })
+
+  // 元のgen_tilde_count()と同じ順番で乱数を消費する。
+  let roll = random(0, 999)
+  let count = if (roll < 400) {
+    random(1, 3)
+  } elif (roll < 700) {
+    random(4, 8)
+  } elif (roll < 850) {
+    random(9, 15)
+  } elif (roll < 960) {
+    random(16, 25)
+  } elif (roll < 995) {
+    random(26, 40)
+  } else {
+    random(41, 60)
+  }
+
+  return {
+    success: roll >= 995
+    roll: roll
+    count: count
+  }
+}
+
+// -----------------------------------------------------------------------------
+// キャッシュ
+// -----------------------------------------------------------------------------
+
+@loadCache() {
+  let saved = Mk:load(CACHE_KEY)
+
+  if (Core:type(saved) == "obj") {
+    return saved
+  }
+
+  return {}
+}
+
+// 判定済みの日はキャッシュから返し、未判定の日だけ元アプリを再現する。
+@getOrCreateEntry(cache, at) {
+  let day_id = getDayId(at)
+  let day_key = day_id.to_str()
+
+  if (Obj:has(cache, day_key)) {
+    return {
+      day_id: day_id
+      entry: Obj:get(cache, day_key)
+      created: false
+    }
+  }
+
+  let draw = drawNillniu(at)
+  let entry = {
+    success: draw.success
+    roll: draw.roll
+    count: draw.count
+    next_god: null
+  }
+  Obj:set(cache, day_key, entry)
+
+  return {
+    day_id: day_id
+    entry: entry
+    created: true
+  }
+}
+
+// 探索中に通った全日付から、判明した次回「にっにう神」日へ
+// 直接移動できるようにする。
+@rememberNextGod(cache, path, god_day_id) {
+  var changed = false
+
+  each let day_id, path {
+    let entry = Obj:get(cache, day_id.to_str())
+
+    if (entry.next_god != god_day_id) {
+      Obj:set(entry, "next_god", god_day_id)
+      changed = true
+    }
+  }
+
+  return changed
+}
+
+// -----------------------------------------------------------------------------
+// 次回「にっにう神」日の探索
+// -----------------------------------------------------------------------------
+
+@findNextGodDay(cache, started_at) {
+  let started = getOrCreateEntry(cache, started_at)
+  var dirty = started.created
+
+  // 開始日の次回神日が既知なら、日付探索をせず返す。
+  if (started.entry.next_god != null) {
+    return {
+      found: true
+      is_today: started.entry.success
+      result_day_id: started.entry.next_god
+      result_entry: Obj:get(cache, started.entry.next_god.to_str())
+      dirty: dirty
+    }
+  }
+
+  let path = [started.day_id]
+  var current = started_at
+  var checked_days = 0
+
+  while checked_days < MAX_SEARCH_DAYS {
+    current += DAY_MS
+    checked_days += 1
+
+    let candidate = getOrCreateEntry(cache, current)
+    if (candidate.created) {
+      dirty = true
+    }
+
+    // この日が神日なら、通過した全日付に逆引きを保存する。
+    if (candidate.entry.success) {
+      if (rememberNextGod(cache, path, candidate.day_id)) {
+        dirty = true
+      }
+
+      return {
+        found: true
+        is_today: started.entry.success
+        result_day_id: candidate.day_id
+        result_entry: candidate.entry
+        dirty: dirty
+      }
+    }
+
+    // この日より後の神日が既知なら、探索済み区間を飛び越える。
+    if (candidate.entry.next_god != null) {
+      if (rememberNextGod(cache, path, candidate.entry.next_god)) {
+        dirty = true
+      }
+
+      return {
+        found: true
+        is_today: started.entry.success
+        result_day_id: candidate.entry.next_god
+        result_entry: Obj:get(cache, candidate.entry.next_god.to_str())
+        dirty: dirty
+      }
+    }
+
+    path.push(candidate.day_id)
+  }
+
+  return {
+    found: false
+    is_today: started.entry.success
+    result_day_id: null
+    result_entry: null
+    dirty: dirty
+  }
+}
+
+// -----------------------------------------------------------------------------
+// 表示
+// -----------------------------------------------------------------------------
+
+@formatGodDetail(entry) {
+  return `$[rainbow **🌈 にっにう神**]{Str:lf}～×{entry.count} / 伸び×{entry.count * 2}`
+}
+
+@buildResult(prediction) {
+  let title = `$[tada.speed=0s $[rainbow **{PREDICTION_NAME}**]]`
+
+  if (!prediction.found) {
+    return `{title}{Str:lf}{Str:lf}申し訳ありません。{MAX_SEARCH_DAYS}日先までに「にっにう神」となる日を判定できませんでした。`
+  }
+
+  let heading = if (prediction.is_today) {
+    `$[tada.speed=0s **今日はなんと「にっにう神」となりそうです！！**]{Str:lf}その次に「にっにう神」となる日は`
+  } else {
+    `あなたが次に「にっにう神」となる日は`
+  }
+
+  return [
+    title
+    ""
+    heading
+    `**$[tada.speed=0s {formatDay(prediction.result_day_id)}]**`
+    "でしょう…"
+    ""
+    formatGodDetail(prediction.result_entry)
+  ].join(Str:lf)
+}
+
+@renderResult(result) {
+  Ui:render([
+    Ui:C:container({
+      align: "center"
+      children: [
+        Ui:C:mfm({ text: result })
+        Ui:C:postFormButton({
+          text: "投稿する"
+          rounded: true
+          primary: true
+          form: {
+            text: `{result}{Str:lf}#にっにう神予知{Str:lf}{THIS_URL}`
+          }
+        })
+      ]
+    })
+  ])
+}
+
+@main() {
+  let cache = loadCache()
+  let prediction = findNextGodDay(cache, getTodayAnchor())
+
+  // 完全なキャッシュヒット時は書き込みもしない。
+  if (prediction.dirty) {
+    Mk:save(CACHE_KEY, cache)
+  }
+
+  renderResult(buildResult(prediction))
+}
+
+main()

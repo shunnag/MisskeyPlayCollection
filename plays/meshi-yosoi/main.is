@@ -1,0 +1,220 @@
+/// @ 1.2.1
+
+// メシヨソイ予知 — AiScript 1.2.1+
+//
+// 日付ごとの判定結果と、その日より後で最初によそえる日を保存する。
+// 同じ日付は、キャッシュから削除しない限り再判定しない。
+
+let CALCULATION_HASH = `{USER_ID}:meshi-yosoi-0114:rc4-legacy:v1`
+let CACHE_KEY = `meshi_yosoi_hantei:{CALCULATION_HASH}`
+
+let DAY_MS = 86400000
+let MAX_SEARCH_DAYS = 1000
+
+// -----------------------------------------------------------------------------
+// 日付
+// -----------------------------------------------------------------------------
+
+@getDayId(at) {
+  return Date:year(at) * 10000 + Date:month(at) * 100 + Date:day(at)
+}
+
+@formatDay(day_id) {
+  let year = Math:floor(day_id / 10000)
+  let month = Math:floor((day_id % 10000) / 100)
+  let day = day_id % 100
+
+  return `{year}年{month}月{day}日`
+}
+
+// -----------------------------------------------------------------------------
+// 抽選
+// -----------------------------------------------------------------------------
+
+@canServeMeshi(at) {
+  // meshi.txt と同じシード文字列。
+  let seed = `{USER_ID}メシヨソイ0114{Date:day(at)}{Date:year(at)}{Date:month(at)}{Date:day(at)}`
+
+  // 旧メシヨソイと同じ乱数列を使う。
+  let random = Math:gen_rng(seed, {
+    algorithm: "rc4_legacy"
+  })
+
+  return random(0, 14) == 0
+}
+
+// -----------------------------------------------------------------------------
+// キャッシュ
+// -----------------------------------------------------------------------------
+
+@loadCache() {
+  let saved = Mk:load(CACHE_KEY)
+  if (Core:type(saved) == "obj") {
+    return saved
+  }
+
+  return {}
+}
+
+// 既に判定済みなら読み出し、未判定の日だけ抽選する。
+@getOrCreateEntry(cache, at) {
+  let day_id = getDayId(at)
+  let day_key = day_id.to_str()
+
+  if (Obj:has(cache, day_key)) {
+    return {
+      day_id: day_id
+      entry: Obj:get(cache, day_key)
+      created: false
+    }
+  }
+
+  let entry = {
+    success: canServeMeshi(at)
+    next_success: null
+  }
+  Obj:set(cache, day_key, entry)
+
+  return {
+    day_id: day_id
+    entry: entry
+    created: true
+  }
+}
+
+// 探索中に通った全日付から、判明した次回成功日へ直接移動できるようにする。
+@rememberNextSuccess(cache, path, success_day_id) {
+  var changed = false
+
+  each let day_id, path {
+    let entry = Obj:get(cache, day_id.to_str())
+
+    if (entry.next_success != success_day_id) {
+      Obj:set(entry, "next_success", success_day_id)
+      changed = true
+    }
+  }
+
+  return changed
+}
+
+// -----------------------------------------------------------------------------
+// 判定
+// -----------------------------------------------------------------------------
+
+@findNextSuccess(cache, started_at) {
+  let started = getOrCreateEntry(cache, started_at)
+  var dirty = started.created
+
+  // 開始日の逆引きがあれば、日付探索をせず返す。
+  if (started.entry.next_success != null) {
+    return {
+      found: true
+      is_today: started.entry.success
+      result_day_id: started.entry.next_success
+      dirty: dirty
+    }
+  }
+
+  let path = [started.day_id]
+  var current = started_at
+  var checked_days = 0
+
+  while checked_days < MAX_SEARCH_DAYS {
+    current += DAY_MS
+    checked_days += 1
+
+    let candidate = getOrCreateEntry(cache, current)
+    if (candidate.created) {
+      dirty = true
+    }
+
+    // この日が成功日なら、通過した全日付に逆引きを保存する。
+    if (candidate.entry.success) {
+      if (rememberNextSuccess(cache, path, candidate.day_id)) {
+        dirty = true
+      }
+
+      return {
+        found: true
+        is_today: started.entry.success
+        result_day_id: candidate.day_id
+        dirty: dirty
+      }
+    }
+
+    // この日の次回成功日が既知なら、探索済み区間を飛び越える。
+    if (candidate.entry.next_success != null) {
+      if (rememberNextSuccess(cache, path, candidate.entry.next_success)) {
+        dirty = true
+      }
+
+      return {
+        found: true
+        is_today: started.entry.success
+        result_day_id: candidate.entry.next_success
+        dirty: dirty
+      }
+    }
+
+    path.push(candidate.day_id)
+  }
+
+  return {
+    found: false
+    is_today: started.entry.success
+    result_day_id: null
+    dirty: dirty
+  }
+}
+
+// -----------------------------------------------------------------------------
+// 表示
+// -----------------------------------------------------------------------------
+
+@buildResult(prediction) {
+  if (!prediction.found) {
+    return `申し訳ありません。{MAX_SEARCH_DAYS}日先までに、飯をよそえる日を判定できませんでした。`
+  }
+
+  let heading = if (prediction.is_today) {
+    `$[tada.speed=0s **今日はなんと飯をよそえそうです！！**]{Str:lf}その次によそえる日は`
+  } else {
+    `あなたが次に飯をよそえる日は`
+  }
+
+  return `{heading}{Str:lf}**$[tada.speed=0s {formatDay(prediction.result_day_id)}]**{Str:lf}でしょう…`
+}
+
+@renderResult(result) {
+  Ui:render([
+    Ui:C:container({
+      align: "center"
+      children: [
+        Ui:C:mfm({ text: result })
+        Ui:C:postFormButton({
+          text: "投稿する"
+          rounded: true
+          primary: true
+          form: {
+            text: `{result}{Str:lf}#メシヨソイ予知{Str:lf}{THIS_URL}`
+          }
+        })
+      ]
+    })
+  ])
+}
+
+@main() {
+  let cache = loadCache()
+  let prediction = findNextSuccess(cache, Date:now())
+
+  // 完全なキャッシュヒット時は書き込みもしない。
+  if (prediction.dirty) {
+    Mk:save(CACHE_KEY, cache)
+  }
+
+  renderResult(buildResult(prediction))
+}
+
+main()

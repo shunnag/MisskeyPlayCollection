@@ -1,0 +1,78 @@
+/// @ 0.18.0
+
+// キャッシュ仕様:
+// [計算ハッシュ, 判定開始日, 結果日時(ms), 今日よそえるか]
+// 抽選ロジックを変更した場合は CACHE_VERSION を更新する。
+let CACHE_KEY = "meshi_yosoi_hantei_cache_v1"
+let CACHE_VERSION = "meshi-yosoi-0114-v1"
+let DAY_MS = 86400000
+
+let started_at = Date:now()
+let started_day = `{Date:year(started_at)}-{Date:month(started_at)}-{Date:day(started_at)}`
+let calc_hash = `{USER_ID}:{CACHE_VERSION}`
+
+var current = started_at
+var cnt = 0
+var istoday = false
+var cache_hit = false
+
+// 同じユーザー・抽選ロジック・日付の結果があれば探索を省略する。
+let cached = Mk:load(CACHE_KEY)
+if (cached != null) {
+  if (cached[0] == calc_hash) {
+    if (cached[1] == started_day) {
+      current = cached[2]
+      istoday = cached[3]
+      cache_hit = true
+    }
+  }
+}
+
+if (cache_hit == false) {
+  loop {
+    // meshi.txt と同じ抽選シードを、判定対象の日付 current から生成する。
+    let seed = `{USER_ID}メシヨソイ0114{Date:day(current)}{Date:year(current)}{Date:month(current)}{Date:day(current)}`
+    let random = Math:gen_rng(seed)
+
+    // meshi.txt では 0～14 のうち 0 が「メシをよそえました！」。
+    if (random(0, 14) == 0) {
+      if (cnt == 0) {
+        istoday = true
+      } else {
+        break
+      }
+    }
+
+    if (cnt > 1000) break
+    current += DAY_MS
+    cnt += 1
+  }
+
+  // 1件だけ上書き保存するので、日ごとのキャッシュが蓄積し続けない。
+  Mk:save(CACHE_KEY, [calc_hash, started_day, current, istoday])
+}
+
+var result = ""
+if (istoday) {
+  result = `$[tada.speed=0s **今日はなんと飯をよそえそうです！！**]{Str:lf}その次によそえる日は`
+} else {
+  result = `あなたが次に飯をよそえる日は`
+}
+result = `{result}{Str:lf}**$[tada.speed=0s {Date:year(current)}年{Date:month(current)}月{Date:day(current)}日]**{Str:lf}でしょう…`
+
+Ui:render([
+  Ui:C:container({
+    align: 'center'
+    children: [
+      Ui:C:mfm({ text: result })
+      Ui:C:postFormButton({
+        text: "投稿する"
+        rounded: true
+        primary: true
+        form: {
+          text: `{result}{Str:lf}#メシヨソイ予知{Str:lf}{THIS_URL}`
+        }
+      })
+    ]
+  })
+])

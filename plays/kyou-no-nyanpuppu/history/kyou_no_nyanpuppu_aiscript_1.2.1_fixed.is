@@ -1,0 +1,655 @@
+/// @ 1.2.1
+
+// きょうのにゃんぷっぷー
+// CC0 自由に改変してください
+
+// ============================================================================
+// 設定
+// ============================================================================
+
+let categories = [
+  "006 Blobcat",
+  "006 Blobcat / A",
+  "007 BlobCatMeow",
+  "007 BlobCatMeow / A"
+]
+
+let title = "にゃんぷっぷー"
+let waitingText = "にゃんぷっぷーを呼んでいます"
+let defaultWaitingEmoji = ":blobcatuwu:"
+let postButtons = ["ぷにゃにゃー！", "ぷにゃ！", "にゃん", "にゃにゃ！"]
+let collectionButton = "あつめたにゃんぷっぷー"
+let collectionName = "にゃぷあつめ"
+
+// true: ユーザーと日付が同じなら同じ絵文字
+// false: 開くたびに抽選
+let randomizeByDate = true
+
+// true: 常に index 1（絵文字が1個だけなら index 0）
+let DEBUG = false
+
+// 天井：この回数だけ連続で未獲得だったら、次回は未獲得から抽選
+// randomizeByDate=true なら「日数」、false なら「実行回数」
+// 0 で無効
+let tenjou = 0
+
+// 保存キー
+// 旧版の emojis_collection も読み書きし、既存コレクションを引き継ぐ
+let STATE_KEY = "nyanpuppu_state_v2"
+let STATE_BACKUP_KEY = "nyanpuppu_state_v2_backup"
+let LEGACY_COLLECTION_KEY = "emojis_collection"
+
+// なでる方向
+let MOVE_LEFT = 0
+let MOVE_UP = 1
+let MOVE_DOWN = 2
+let MOVE_RIGHT = 3
+
+// ============================================================================
+// 表示テキスト
+// ============================================================================
+
+@getEmojiTexts(emojiText) {
+  return [
+    `$[sparkle $[x2 {emojiText}]{Str:lf}まだ見たことのない{title}だ！]`,
+    `$[sparkle $[x2 {emojiText}]{Str:lf}初めて見る{title}だ！]`,
+    `$[sparkle $[x2 {emojiText}]{Str:lf}この{title}は初めて！]`
+  ]
+}
+
+// ============================================================================
+// 状態
+// ============================================================================
+
+var emojis = []
+var targetEmojiTexts = []
+var emojisCollection = []
+
+var lastDate = null
+var lastEmoji = null
+var missStreak = 0
+
+var emoji = null
+var emojiText = ""
+var aliasText = ""
+var postButton = "投稿する"
+var petpetX = 0
+var petpetY = -2.5
+var backupInput = ""
+
+// ============================================================================
+// 保存・復元
+// ============================================================================
+
+@isState(value) {
+  if (Core:type(value) != "obj") {
+    return false
+  }
+  return Core:type(value.items) == "arr"
+}
+
+@getSavedAt(value) {
+  if (!isState(value)) {
+    return -1
+  }
+  if (Core:type(value.savedAt) == "num") {
+    return value.savedAt
+  }
+  return 0
+}
+
+@mergeCollection(items) {
+  if (Core:type(items) != "arr") {
+    return null
+  }
+
+  each let item, items {
+    if (Core:type(item) == "str" && !emojisCollection.incl(item)) {
+      emojisCollection.push(item)
+    }
+  }
+}
+
+@applyMetadata(value) {
+  if (!isState(value)) {
+    return null
+  }
+
+  if (Core:type(value.lastDate) == "str") {
+    lastDate = value.lastDate
+  }
+
+  if (Core:type(value.lastEmoji) == "str") {
+    lastEmoji = value.lastEmoji
+  }
+
+  if (Core:type(value.missStreak) == "num") {
+    missStreak = Math:max(0, Math:floor(value.missStreak))
+  }
+}
+
+@loadCollectionState() {
+  let primary = Mk:load(STATE_KEY)
+  let backup = Mk:load(STATE_BACKUP_KEY)
+  let legacy = Mk:load(LEGACY_COLLECTION_KEY)
+
+  // 新しい方のメタデータを採用する
+  if (isState(primary) && isState(backup)) {
+    if (getSavedAt(primary) >= getSavedAt(backup)) {
+      applyMetadata(primary)
+    } else {
+      applyMetadata(backup)
+    }
+  } elif (isState(primary)) {
+    applyMetadata(primary)
+  } elif (isState(backup)) {
+    applyMetadata(backup)
+  }
+
+  // コレクション本体は全保存先を合流し、片方だけに残った獲得も救う
+  if (isState(primary)) {
+    mergeCollection(primary.items)
+  } elif (Core:type(primary) == "arr") {
+    mergeCollection(primary)
+  }
+
+  if (isState(backup)) {
+    mergeCollection(backup.items)
+  } elif (Core:type(backup) == "arr") {
+    mergeCollection(backup)
+  }
+
+  if (isState(legacy)) {
+    mergeCollection(legacy.items)
+  } elif (Core:type(legacy) == "arr") {
+    mergeCollection(legacy)
+  }
+}
+
+@saveCollectionState() {
+  let state = {
+    version: 2,
+    savedAt: Date:now(),
+    items: emojisCollection,
+    lastDate: lastDate,
+    lastEmoji: lastEmoji,
+    missStreak: missStreak
+  }
+
+  // 同じブラウザー内での単一キー破損・上書きに備えて二重保存
+  Mk:save(STATE_BACKUP_KEY, state)
+  Mk:save(STATE_KEY, state)
+
+  // 旧版へ戻してもコレクションを読めるように配列も保存
+  Mk:save(LEGACY_COLLECTION_KEY, emojisCollection)
+}
+
+@makeBackupText() {
+  return Json:stringify({
+    format: "nyanpuppu-collection",
+    version: 2,
+    sourceServer: SERVER_URL,
+    sourcePlayId: THIS_ID,
+    items: emojisCollection,
+    lastDate: lastDate,
+    lastEmoji: lastEmoji,
+    missStreak: missStreak
+  })
+}
+
+@restoreBackup() {
+  let source = backupInput.trim()
+
+  if (source == "") {
+    Mk:dialog("復元できません", "バックアップ文字列が空です。", "error")
+    return null
+  }
+
+  let parsed = Json:parse(source)
+  if (Core:type(parsed) == "error") {
+    Mk:dialog("復元できません", "JSON形式のバックアップ文字列ではありません。", "error")
+    return null
+  }
+
+  var importedItems = null
+  if (Core:type(parsed) == "arr") {
+    importedItems = parsed
+  } elif (Core:type(parsed) == "obj") {
+    if (Core:type(parsed.items) == "arr") {
+      importedItems = parsed.items
+      applyMetadata(parsed)
+    }
+  }
+
+  if (importedItems == null) {
+    Mk:dialog("復元できません", "items 配列が見つかりません。", "error")
+    return null
+  }
+
+  let before = emojisCollection.len
+  mergeCollection(importedItems)
+  let added = emojisCollection.len - before
+
+  saveCollectionState()
+  Mk:dialog("復元しました", `{added}個の保存データを追加しました。`, "success")
+  collectionUi()
+}
+
+// ============================================================================
+// コレクション集計
+// ============================================================================
+
+@getCurrentCollected() {
+  // 旧版と同じく、獲得した順番を維持する
+  return emojisCollection.filter(@(text) {
+    return targetEmojiTexts.incl(text)
+  })
+}
+
+@getUnavailableCollected() {
+  return emojisCollection.filter(@(text) {
+    return !targetEmojiTexts.incl(text)
+  })
+}
+
+@getRateText() {
+  let collected = getCurrentCollected().len
+  let percent = if (emojis.len == 0) {
+    0
+  } else {
+    Math:floor((collected / emojis.len) * 10000) / 100
+  }
+
+  return `{collectionName}率：{percent}%`
+}
+
+// ============================================================================
+// 抽選
+// ============================================================================
+
+@clampIndex(index, length) {
+  if (length <= 1) {
+    return 0
+  }
+
+  // 念のため配列の範囲内に収める
+  return Math:min(Math:max(Math:floor(index), 0), length - 1)
+}
+
+@runDraw() {
+  // 1回だけ時刻を取得して、日付またぎで年・月・日が食い違うのを防ぐ
+  let now = Date:now()
+  let year = Date:year(now)
+  let month = Date:month(now)
+  let day = Date:day(now)
+  let dateKey = `{year}-{month}-{day}`
+
+  // AiScriptの標準方式で、ユーザーIDと日付から日替わり乱数を生成する
+  let seed = `{USER_ID}{year}{month}{day}`
+  let random = Math:gen_rng(seed)
+
+  // まず通常抽選を行う
+  let naturalIndex = if (randomizeByDate) {
+    clampIndex(random(0, emojis.len - 1), emojis.len)
+  } else {
+    clampIndex(Math:rnd(0, emojis.len - 1), emojis.len)
+  }
+  emoji = emojis[naturalIndex]
+
+  let sameDailyDraw = randomizeByDate && lastDate == dateKey
+
+  // DEBUGを日付固定より優先する
+  if (DEBUG) {
+    let debugIndex = if (emojis.len > 1) { 1 } else { 0 }
+    emoji = emojis[debugIndex]
+  } elif (tenjou > 0) {
+    if (sameDailyDraw) {
+      // 天井抽選で同じ日に結果が変わらないよう、初回結果を再利用する
+      let storedEmoji = emojis.find(@(item) {
+        return item.text == lastEmoji
+      })
+      if (storedEmoji != null) {
+        emoji = storedEmoji
+      }
+    } else {
+      let unseen = emojis.filter(@(item) {
+        return !emojisCollection.incl(item.text)
+      })
+
+      if (missStreak >= tenjou && unseen.len > 0) {
+        // 通常抽選用randomを消費せず、投稿ボタン等の結果をずらさない
+        let pityRandom = Math:gen_rng(`{seed}:tenjou`)
+        let pityIndex = clampIndex(pityRandom(0, unseen.len - 1), unseen.len)
+        emoji = unseen[pityIndex]
+      }
+    }
+  }
+
+  // CUSTOM_EMOJISのaliasesは一度JSON化して保持しているため、ここで配列へ戻す
+  let parsedAliases = Json:parse(emoji.aliasesJson)
+  let aliases = if (Core:type(parsedAliases) == "arr") {
+    parsedAliases.filter(@(tag) {
+      return Core:type(tag) == "str" && tag.trim() != ""
+    })
+  } else {
+    []
+  }
+
+  aliasText = if (aliases.len > 0) {
+    `タグ：{aliases.join(", ")}`
+  } else {
+    `ショートコード：<plain>{emoji.text}</plain>`
+  }
+
+  // 投稿ボタンと初獲得メッセージの乱数呼び出し順を維持する
+  postButton = if (postButtons.len > 0) {
+    let buttonIndex = clampIndex(random(0, postButtons.len - 1), postButtons.len)
+    postButtons[buttonIndex]
+  } else {
+    "投稿する"
+  }
+
+  let isNewEmoji = !emojisCollection.incl(emoji.text)
+  emojiText = `$[x2 {emoji.text}]`
+
+  if (isNewEmoji) {
+    emojisCollection.push(emoji.text)
+
+    let newTexts = getEmojiTexts(emoji.text)
+    if (newTexts.len > 0) {
+      let textIndex = clampIndex(random(0, newTexts.len - 1), newTexts.len)
+      emojiText = newTexts[textIndex]
+    }
+  }
+
+  // 同じ日を何度開いても天井カウントを増やさない
+  let isNewDraw = !randomizeByDate || !sameDailyDraw
+  if (isNewDraw) {
+    if (tenjou > 0) {
+      if (isNewEmoji) {
+        missStreak = 0
+      } else {
+        missStreak = Math:min(missStreak + 1, tenjou)
+      }
+    } else {
+      missStreak = 0
+    }
+
+    if (randomizeByDate) {
+      lastDate = dateKey
+      lastEmoji = emoji.text
+    } else {
+      lastDate = null
+      lastEmoji = null
+    }
+  }
+
+  saveCollectionState()
+  resultUi()
+}
+
+// ============================================================================
+// UI
+// ============================================================================
+
+@waitingUi() {
+  let candidates = getCurrentCollected()
+  var waitingEmoji = defaultWaitingEmoji
+
+  if (candidates.len > 0) {
+    let waitingIndex = clampIndex(Math:rnd(0, candidates.len - 1), candidates.len)
+    waitingEmoji = candidates[waitingIndex]
+  }
+
+  Ui:render([
+    Ui:C:container({
+      align: "center",
+      children: [
+        Ui:C:mfm({ text: `{waitingText}{waitingEmoji}` })
+      ]
+    })
+  ])
+}
+
+@mainUi() {
+  if (emojis.len == 0) {
+    noEmojiUi()
+  } else {
+    resultUi()
+  }
+}
+
+@noEmojiUi() {
+  Ui:render([
+    Ui:C:container({
+      align: "center",
+      children: [
+        Ui:C:text({
+          text: "対象カテゴリのカスタム絵文字が見つかりませんでした。",
+          bold: true
+        }),
+        Ui:C:text({
+          text: `設定中のカテゴリ：{categories.join(", ")}`
+        }),
+        Ui:C:button({
+          text: "保存データの確認／バックアップ",
+          onClick: collectionUi
+        })
+      ]
+    })
+  ])
+}
+
+@resultUi() {
+  let rateText = getRateText()
+
+  Ui:render([
+    Ui:C:container({
+      align: "center",
+      children: [
+        Ui:C:mfm({ text: `きょうの{title}は？` }),
+        Ui:C:mfm({ text: emojiText }),
+        Ui:C:mfm({ text: aliasText }),
+        Ui:C:postFormButton({
+          text: postButton,
+          rounded: true,
+          primary: true,
+          form: {
+            text: `<center>#きょうの{title} は{Str:lf}$[tada.speed=0s $[tada.speed=0s {emoji.text}]]{Str:lf}{aliasText}{Str:lf}{rateText} {THIS_URL}</center>`
+          }
+        }),
+        Ui:C:buttons({
+          buttons: [
+            {
+              text: collectionButton,
+              onClick: collectionUi
+            },
+            {
+              text: "なでる",
+              onClick: drawPetpet
+            }
+          ]
+        })
+      ]
+    })
+  ])
+}
+
+@collectionUi() {
+  let current = getCurrentCollected()
+  let unavailable = getUnavailableCollected()
+  let listText = if (current.len > 0) {
+    current.join(" ")
+  } else {
+    "まだ集めていません"
+  }
+
+  var unavailableText = ""
+  if (unavailable.len > 0) {
+    unavailableText = `{Str:lf}現在の対象外・削除済みとして保存中：{unavailable.len}個`
+  }
+
+  Ui:render([
+    Ui:C:buttons({
+      buttons: [
+        {
+          text: "戻る",
+          onClick: mainUi
+        },
+        {
+          text: "バックアップ／復元",
+          onClick: backupUi
+        }
+      ]
+    }),
+    Ui:C:container({
+      align: "center",
+      children: [
+        Ui:C:mfm({ text: listText }),
+        Ui:C:mfm({
+          text: `{getRateText()}（{current.len}/{emojis.len}）{unavailableText}`
+        })
+      ]
+    })
+  ])
+}
+
+@backupUi() {
+  backupInput = makeBackupText()
+
+  Ui:render([
+    Ui:C:buttons({
+      buttons: [
+        {
+          text: "戻る",
+          onClick: collectionUi
+        }
+      ]
+    }),
+    Ui:C:container({
+      align: "left",
+      children: [
+        Ui:C:text({
+          text: "下の文字列をすべてコピーして保管してください。別の端末・ブラウザー・複製したPlayでは、保存しておいた文字列を貼り付けて復元できます。"
+        }),
+        Ui:C:textarea({
+          label: "コレクションのバックアップ文字列",
+          caption: "復元するときは、この欄をバックアップ文字列で置き換えてからボタンを押します。既存データは消さずに合流します。",
+          default: backupInput,
+          onInput: @(text) {
+            backupInput = text
+          }
+        }),
+        Ui:C:button({
+          text: "この文字列から復元",
+          primary: true,
+          rounded: true,
+          onClick: restoreBackup
+        })
+      ]
+    })
+  ])
+}
+
+@drawPetpet() {
+  let petpetText = `$[tada.speed=0s $[tada.speed=0s {emoji.text}{Str:lf}$[position.x={petpetX},y={petpetY} :petthex:]]]`
+  let rateText = getRateText()
+
+  Ui:render([
+    Ui:C:container({
+      align: "left",
+      children: [
+        Ui:C:button({
+          text: "もどる",
+          onClick: resultUi
+        })
+      ]
+    }),
+    Ui:C:container({
+      align: "center",
+      children: [
+        Ui:C:mfm({ text: `{title}なでなでモード` }),
+        Ui:C:mfm({ text: petpetText }),
+        Ui:C:postFormButton({
+          text: postButton,
+          rounded: true,
+          primary: true,
+          form: {
+            text: `<center>#きょうの{title} をなでました{Str:lf}{Str:lf}{petpetText}{Str:lf}$[position.y=-3 {aliasText}{Str:lf}{rateText} {THIS_URL}]</center>`
+          }
+        }),
+        Ui:C:button({
+          text: "↑",
+          onClick: @() {
+            movePetpet(MOVE_UP)
+          }
+        }),
+        Ui:C:buttons({
+          buttons: [
+            {
+              text: "←",
+              onClick: @() {
+                movePetpet(MOVE_LEFT)
+              }
+            },
+            {
+              text: "↓",
+              onClick: @() {
+                movePetpet(MOVE_DOWN)
+              }
+            },
+            {
+              text: "→",
+              onClick: @() {
+                movePetpet(MOVE_RIGHT)
+              }
+            }
+          ]
+        })
+      ]
+    })
+  ])
+}
+
+@movePetpet(direction) {
+  if (direction == MOVE_LEFT && petpetX > -2) {
+    petpetX = Math:round((petpetX - 0.1) * 10) / 10
+  } elif (direction == MOVE_UP && petpetY > -3.5) {
+    petpetY = Math:round((petpetY - 0.1) * 10) / 10
+  } elif (direction == MOVE_DOWN && petpetY < 1) {
+    petpetY = Math:round((petpetY + 0.1) * 10) / 10
+  } elif (direction == MOVE_RIGHT && petpetX < 1.5) {
+    petpetX = Math:round((petpetX + 0.1) * 10) / 10
+  }
+
+  drawPetpet()
+}
+
+// ============================================================================
+// 初期化
+// ============================================================================
+
+emojis = CUSTOM_EMOJIS.map(@(item) {
+  return {
+    text: `:{item.name}:`,
+    // 元版と同じく文字列として保持し、抽選後にJson:parseで配列へ戻す
+    aliasesJson: `{item.aliases}`,
+    category: item.category
+  }
+}).filter(@(item) {
+  return categories.incl(item.category)
+})
+
+targetEmojiTexts = emojis.map(@(item) {
+  return item.text
+})
+
+loadCollectionState()
+saveCollectionState()
+
+if (emojis.len == 0) {
+  noEmojiUi()
+} else {
+  waitingUi()
+  runDraw()
+}

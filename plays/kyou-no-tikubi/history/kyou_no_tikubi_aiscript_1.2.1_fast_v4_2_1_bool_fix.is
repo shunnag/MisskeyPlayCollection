@@ -1,0 +1,2253 @@
+/// @ 1.2.1
+
+// ちくびあつめ（v4.2.1・21日候補スナップショットキャッシュ・真偽値判定修正版）
+// CC0 自由に改変してください
+
+// ============================================================================
+// 設定
+// ============================================================================
+
+// カスタム絵文字の「名前」または「タグ」に、次の語が含まれるものを抽選します。
+// 英字は大文字・小文字を区別しません。必要なら検索語を追加してください。
+let searchWords = ["tikubi", "chikubi", "乳首"]
+
+let title = "乳首"
+let waitingText = "今日の乳首を探しています"
+let defaultWaitingEmoji = ":koori_tikubi:"
+// カスタム絵文字一覧の再検索時は、固定件数だけでなく処理時間も見ながら分割します。
+// 高速な端末では一度に多く進め、遅い端末では早めにブラウザーへ制御を返します。
+let scanChunkSize = 2000       // 1回の絶対上限
+let scanTimeBudgetMs = 12      // 1回の処理時間の目安
+let scanTimeCheckInterval = 32 // この件数ごとに経過時間を確認
+let progressUpdateIntervalMs = 80
+let initialScanDelayMs = 30
+let scanDelayMs = 0
+let postButtons = ["乳首！", "ちくび！", "今日の乳首", "これだ！"]
+let collectionButton = "あつめた乳首"
+let collectionName = "乳首あつめ"
+
+// true: その日の抽選が初獲得だった場合、同日に開き直しても初獲得表示を維持します。
+// false: 従来どおり、獲得した瞬間の1回だけ表示します。
+let keepFirstAcquisitionMessageForDay = true
+
+// true: ユーザーと日付が同じなら同じ絵文字
+// false: 開くたびに抽選
+let randomizeByDate = true
+
+// true: 常に index 1（絵文字が1個だけなら index 0）
+let DEBUG = false
+
+// 天井：この回数だけ連続で未獲得だったら、次回は未獲得から抽選
+// randomizeByDate=true なら「日数」、false なら「実行回数」
+// 0 で無効
+let tenjou = 35
+
+// 保存キー
+// 「きょうのにゃんぷっぷー」など、ほかのPlayとは保存領域を共有しません。
+// 状態を二重保存し、コレクションだけのミラーも残します。
+let STATE_KEY = "kyou_no_tikubi_state_v1"
+let STATE_BACKUP_KEY = "kyou_no_tikubi_state_v1_backup"
+let COLLECTION_MIRROR_KEY = "kyou_no_tikubi_collection_v1"
+
+// 乳首絵文字が見つかったカテゴリを約6.5日保存します。
+// 有効期間中は、全絵文字についてカテゴリ名だけを軽く確認し、
+// 名前・タグの検索は保存済みカテゴリ内に限定します。
+let CATEGORY_CACHE_KEY = "kyou_no_tikubi_category_cache_v1"
+let CATEGORY_CACHE_VERSION = 1
+// 561600000ミリ秒 = 6.5日
+let CATEGORY_CACHE_TTL_MS = 561600000
+let UNCATEGORIZED_CATEGORY_KEY = "__TIKUBI_NO_CATEGORY_8F1C__"
+
+// 抽選候補そのものを21日保存します。
+// サーバー・検索語・総カスタム絵文字数が一致する間は、保存済み候補を直接読み込みます。
+// 通常起動では全候補を検証せず、固定数の見張り位置と実際に抽選された1個だけを確認します。
+let TARGET_CACHE_KEY = "kyou_no_tikubi_target_cache_v1"
+let TARGET_CACHE_VERSION = 3
+// 1814400000ミリ秒 = 21日
+let TARGET_CACHE_TTL_MS = 1814400000
+// 604800000ミリ秒 = 7日。21日の途中でも週1回だけ全保存候補を厳密確認します。
+let TARGET_CACHE_STRICT_RECHECK_MS = 604800000
+// 総数が同じまま一覧順や内容だけが変わったケースを軽く検出する見張り位置数。
+let TARGET_CACHE_GUARD_COUNT = 16
+
+// 外部バックアップ形式
+// 文字列: TIKB1.<nonce>.<Adler-32>.<圧縮・難読化データ>
+let BACKUP_PREFIX = "TKB"
+let BACKUP_PAYLOAD_VERSION = 1
+let BACKUP_BASE64URL = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+let BACKUP_MAX_TEXT_LENGTH = 200000
+let BACKUP_MAX_ITEMS = 10000
+let BACKUP_MAX_STRING_BYTES = 4096
+let BACKUP_LCG_MOD = 2147483647
+let BACKUP_LCG_MULTIPLIER = 48271
+let BACKUP_LCG_OFFSET = 104729
+
+// なでる方向
+let MOVE_LEFT = 0
+let MOVE_UP = 1
+let MOVE_DOWN = 2
+let MOVE_RIGHT = 3
+
+// ============================================================================
+// 表示テキスト
+// ============================================================================
+
+@getEmojiTexts(emojiText) {
+  return [
+    `$[sparkle $[x2 {emojiText}]{Str:lf}【初獲得】まだ見たことのない{title}だ！]`,
+    `$[sparkle $[x2 {emojiText}]{Str:lf}【初獲得】初めて見る{title}だ！]`,
+    `$[sparkle $[x2 {emojiText}]{Str:lf}【初獲得】この{title}は初めて！]`
+  ]
+}
+
+// 配列の.incl()を大量に繰り返さないため、文字列をオブジェクトのキーにして索引化します。
+// 絵文字名・カテゴリ名の先頭に固定文字を付け、オブジェクトの特殊なキーとの衝突も避けます。
+@indexKey(value) {
+  return `K:{value}`
+}
+
+@indexHas(index, value) {
+  return Core:type(value) == "str" && Obj:has(index, indexKey(value))
+}
+
+@indexAdd(index, value) {
+  if (Core:type(value) == "str") {
+    Obj:set(index, indexKey(value), true)
+  }
+}
+
+@indexSet(index, key, value) {
+  if (Core:type(key) == "str") {
+    Obj:set(index, indexKey(key), value)
+  }
+}
+
+@indexGet(index, key) {
+  if (Core:type(key) != "str") {
+    return null
+  }
+
+  let encodedKey = indexKey(key)
+  if (!Obj:has(index, encodedKey)) {
+    return null
+  }
+
+  return Obj:get(index, encodedKey)
+}
+
+@initializeSearchWords() {
+  normalizedSearchWords = []
+  var seen = {}
+
+  each let word, searchWords {
+    if (Core:type(word) == "str") {
+      let normalized = word.trim().lower()
+      if (normalized != "" && !indexHas(seen, normalized)) {
+        normalizedSearchWords.push(normalized)
+        indexAdd(seen, normalized)
+      }
+    }
+  }
+
+  // 旧版のカテゴリキャッシュをそのまま利用できるよう、設定欄の並び順を維持します。
+  searchWordsSignature = normalizedSearchWords.join("|")
+}
+
+@containsSearchWord(value) {
+  if (Core:type(value) != "str") {
+    return false
+  }
+
+  let source = value.lower()
+  each let word, normalizedSearchWords {
+    if (source.incl(word)) {
+      return true
+    }
+  }
+
+  return false
+}
+
+@getAliases(value) {
+  // CUSTOM_EMOJIS.aliases は現在のMisskeyでは文字列配列です。
+  // 全絵文字について JSON化→Json:parse を行わず、配列を直接使用します。
+  if (Core:type(value) != "arr") {
+    return []
+  }
+
+  return value.filter(@(tag) {
+    return Core:type(tag) == "str" && tag.trim() != ""
+  })
+}
+
+@isTargetEmoji(name, aliases) {
+  if (containsSearchWord(name)) {
+    return true
+  }
+
+  if (Core:type(aliases) != "arr") {
+    return false
+  }
+
+  each let tag, aliases {
+    if (containsSearchWord(tag)) {
+      return true
+    }
+  }
+
+  return false
+}
+
+@makeAliasText(text, rawAliases) {
+  let aliases = getAliases(rawAliases)
+  return if (aliases.len > 0) {
+    `タグ：{aliases.join(", ")}`
+  } else {
+    `ショートコード：<plain>{text}</plain>`
+  }
+}
+
+@getSearchWordsSignature() {
+  return searchWordsSignature
+}
+
+@getCategoryKey(value) {
+  if (Core:type(value) == "str") {
+    return value
+  }
+
+  return UNCATEGORIZED_CATEGORY_KEY
+}
+
+// 全件ハッシュを毎回計算すると高速化にならないため、一覧の等間隔位置だけを見張ります。
+// 名前・カテゴリ・タグを長さ付きで連結し、順序変更や内容変更の多くを定数時間で検出します。
+@makeSourceGuardSignature(item) {
+  if (Core:type(item) != "obj" || Core:type(item.name) != "str") {
+    return "!invalid"
+  }
+
+  let categoryKey = getCategoryKey(item.category)
+  let aliases = getAliases(item.aliases)
+  var parts = [
+    `n{item.name.len}:{item.name}`,
+    `c{categoryKey.len}:{categoryKey}`,
+    `a{aliases.len}`
+  ]
+
+  each let alias, aliases {
+    parts.push(`{alias.len}:{alias}`)
+  }
+
+  return parts.join("/")
+}
+
+@buildSourceGuards() {
+  var guards = []
+  let total = CUSTOM_EMOJIS.len
+  let guardCount = Math:min(TARGET_CACHE_GUARD_COUNT, total)
+
+  if (guardCount <= 0) {
+    return guards
+  }
+
+  for let guardIndex, guardCount {
+    let sourceIndex = if (guardCount <= 1) {
+      0
+    } else {
+      Math:floor((guardIndex * (total - 1)) / (guardCount - 1))
+    }
+
+    guards.push({
+      sourceIndex: sourceIndex,
+      signature: makeSourceGuardSignature(CUSTOM_EMOJIS[sourceIndex])
+    })
+  }
+
+  return guards
+}
+
+@validateSourceGuards(value) {
+  if (Core:type(value) != "arr") {
+    return false
+  }
+
+  let expectedCount = Math:min(TARGET_CACHE_GUARD_COUNT, CUSTOM_EMOJIS.len)
+  if (value.len != expectedCount) {
+    return false
+  }
+
+  each let guard, value {
+    if (Core:type(guard) != "obj") {
+      return false
+    }
+    if (Core:type(guard.sourceIndex) != "num" || Core:type(guard.signature) != "str") {
+      return false
+    }
+
+    let sourceIndex = Math:floor(guard.sourceIndex)
+    if (sourceIndex != guard.sourceIndex || sourceIndex < 0 || sourceIndex >= CUSTOM_EMOJIS.len) {
+      return false
+    }
+    if (makeSourceGuardSignature(CUSTOM_EMOJIS[sourceIndex]) != guard.signature) {
+      return false
+    }
+  }
+
+  return true
+}
+
+@loadTargetCategoryCache() {
+  let cache = Mk:load(CATEGORY_CACHE_KEY)
+
+  if (Core:type(cache) != "obj") {
+    return false
+  }
+  if (cache.version != CATEGORY_CACHE_VERSION) {
+    return false
+  }
+  if (cache.serverUrl != SERVER_URL) {
+    return false
+  }
+  if (cache.searchSignature != getSearchWordsSignature()) {
+    return false
+  }
+  if (Core:type(cache.savedAt) != "num") {
+    return false
+  }
+  if (Core:type(cache.categories) != "arr") {
+    return false
+  }
+
+  let age = Date:now() - cache.savedAt
+  if (age < 0 || age >= CATEGORY_CACHE_TTL_MS) {
+    return false
+  }
+
+  cachedTargetCategories = []
+  cachedTargetCategoryIndex = {}
+  each let category, cache.categories {
+    if (Core:type(category) == "str" && !indexHas(cachedTargetCategoryIndex, category)) {
+      cachedTargetCategories.push(category)
+      indexAdd(cachedTargetCategoryIndex, category)
+    }
+  }
+
+  cachedTargetCount = if (Core:type(cache.targetCount) == "num") {
+    Math:max(0, Math:floor(cache.targetCount))
+  } else {
+    0
+  }
+  categoryCacheSavedAt = cache.savedAt
+
+  return true
+}
+
+@persistTargetCategoryCache() {
+  Mk:save(CATEGORY_CACHE_KEY, {
+    version: CATEGORY_CACHE_VERSION,
+    savedAt: categoryCacheSavedAt,
+    serverUrl: SERVER_URL,
+    searchSignature: getSearchWordsSignature(),
+    categories: cachedTargetCategories,
+    targetCount: cachedTargetCount
+  })
+}
+
+@saveTargetCategoryCacheFromFullScan() {
+  cachedTargetCategories = discoveredTargetCategories.slice(0, discoveredTargetCategories.len)
+  cachedTargetCategoryIndex = {}
+
+  each let category, cachedTargetCategories {
+    indexAdd(cachedTargetCategoryIndex, category)
+  }
+
+  cachedTargetCount = emojis.len
+  categoryCacheSavedAt = Date:now()
+  persistTargetCategoryCache()
+}
+
+@extendTargetCategoryCache(categories) {
+  // 有効なキャッシュを使って起動していた場合だけ、復元時に見つけたカテゴリを追記します。
+  // savedAtは更新せず、週次の全検索期限を先延ばししません。
+  if (categoryCacheSavedAt <= 0 || Core:type(categories) != "arr") {
+    return null
+  }
+
+  each let category, categories {
+    if (Core:type(category) == "str" && !indexHas(cachedTargetCategoryIndex, category)) {
+      cachedTargetCategories.push(category)
+      indexAdd(cachedTargetCategoryIndex, category)
+    }
+  }
+
+  cachedTargetCount = Math:max(cachedTargetCount, emojis.len)
+  persistTargetCategoryCache()
+}
+
+@loadTargetEmojiCache() {
+  let cache = Mk:load(TARGET_CACHE_KEY)
+
+  targetCacheRepairItems = []
+  targetCacheRepairIndex = {}
+  targetCacheRepairExpectedCount = 0
+  targetCacheSnapshotActive = false
+  targetCacheForceFullScan = false
+
+  if (Core:type(cache) != "obj") {
+    return false
+  }
+  if (cache.version != TARGET_CACHE_VERSION) {
+    // キャッシュ形式更新直後の一度だけは、完全な候補一覧を作り直します。
+    targetCacheForceFullScan = true
+    return false
+  }
+  if (cache.serverUrl != SERVER_URL) {
+    return false
+  }
+  if (cache.searchSignature != getSearchWordsSignature()) {
+    return false
+  }
+  if (Core:type(cache.savedAt) != "num" || Core:type(cache.items) != "arr") {
+    return false
+  }
+
+  // 総数が変わった場合は、候補の追加・削除があり得るため21日以内でも即座に再抽出します。
+  if (Core:type(cache.sourceCount) != "num" || Math:floor(cache.sourceCount) != CUSTOM_EMOJIS.len) {
+    // 総数変更時は保存カテゴリだけの検索では新しいカテゴリを見落とし得るため、必ず全ジャンルを再抽出します。
+    targetCacheForceFullScan = true
+    return false
+  }
+
+  let now = Date:now()
+  let age = now - cache.savedAt
+  if (age < 0 || age >= TARGET_CACHE_TTL_MS) {
+    return false
+  }
+
+  var cachedItems = []
+  var seen = {}
+  var previousText = null
+
+  // まず保存値だけを検査します。この段階ではCUSTOM_EMOJISの全候補を読みません。
+  each let item, cache.items {
+    if (Core:type(item) != "obj") {
+      return false
+    }
+    if (Core:type(item.text) != "str" || Core:type(item.aliasText) != "str" || Core:type(item.sourceIndex) != "num") {
+      return false
+    }
+    if (!item.text.starts_with(":") || !item.text.ends_with(":")) {
+      return false
+    }
+
+    let sourceIndex = Math:floor(item.sourceIndex)
+    if (sourceIndex != item.sourceIndex || sourceIndex < 0 || sourceIndex >= CUSTOM_EMOJIS.len) {
+      return false
+    }
+    if (indexHas(seen, item.text)) {
+      return false
+    }
+    // 保存時はショートコード順です。順序が壊れているキャッシュは日替わり結果保護のため使いません。
+    if (previousText != null && Str:lt(previousText, item.text) >= 0) {
+      return false
+    }
+
+    cachedItems.push({
+      text: item.text,
+      aliasText: item.aliasText,
+      sourceIndex: sourceIndex
+    })
+    indexAdd(seen, item.text)
+    previousText = item.text
+
+    targetCacheRepairItems.push(item.text)
+    indexAdd(targetCacheRepairIndex, item.text)
+  }
+
+  targetCacheRepairExpectedCount = targetCacheRepairItems.len
+  targetListCacheSavedAt = cache.savedAt
+  targetListCacheValidatedAt = if (Core:type(cache.validatedAt) == "num") {
+    cache.validatedAt
+  } else {
+    0
+  }
+
+  if (Core:type(cache.targetCount) != "num" || Math:floor(cache.targetCount) != targetCacheRepairExpectedCount) {
+    targetCacheRepairItems = []
+    targetCacheRepairIndex = {}
+    targetCacheRepairExpectedCount = 0
+    targetListCacheSavedAt = 0
+    targetListCacheValidatedAt = 0
+    return false
+  }
+
+  let validationAge = now - targetListCacheValidatedAt
+  let strictValidationDue = targetListCacheValidatedAt <= 0 || validationAge < 0 || validationAge >= TARGET_CACHE_STRICT_RECHECK_MS
+  let guardsOk = validateSourceGuards(cache.guards)
+
+  if (!strictValidationDue && guardsOk) {
+    // 最速経路：総数・見張り位置が同じなら、21日キャッシュから候補をそのまま利用します。
+    // 実際に抽選された1個だけはrunDraw()内で現在のCUSTOM_EMOJISと照合します。
+    emojis = cachedItems
+    targetCacheSnapshotActive = true
+    targetCacheRepairItems = []
+    targetCacheRepairIndex = {}
+    targetCacheRepairExpectedCount = 0
+    return true
+  }
+
+  // 週1回、または見張り位置が変化した時だけ、保存候補を元配列位置から厳密確認します。
+  var loaded = []
+  var directValidationFailed = false
+
+  each let item, cachedItems {
+    let current = CUSTOM_EMOJIS[item.sourceIndex]
+    if (Core:type(current) != "obj" || Core:type(current.name) != "str") {
+      directValidationFailed = true
+    } else {
+      let currentText = `:{current.name}:`
+      if (currentText != item.text || !isTargetEmoji(current.name, current.aliases)) {
+        directValidationFailed = true
+      } else {
+        loaded.push({
+          text: currentText,
+          aliasText: makeAliasText(currentText, current.aliases),
+          sourceIndex: item.sourceIndex
+        })
+      }
+    }
+  }
+
+  if (directValidationFailed || loaded.len != targetCacheRepairExpectedCount) {
+    // 一覧順が変わっただけなら、次段のショートコード索引による軽量全件照合で修復します。
+    return false
+  }
+
+  emojis = loaded
+  targetCacheSnapshotActive = false
+  targetCacheRepairItems = []
+  targetCacheRepairIndex = {}
+  targetCacheRepairExpectedCount = 0
+  persistTargetEmojiCache(false, true)
+  return true
+}
+
+@persistTargetEmojiCache(updateSavedAt, updateValidatedAt) {
+  let now = Date:now()
+
+  if (updateSavedAt || targetListCacheSavedAt <= 0) {
+    targetListCacheSavedAt = now
+  }
+  if (updateValidatedAt || targetListCacheValidatedAt <= 0) {
+    targetListCacheValidatedAt = if (updateValidatedAt) { now } else { targetListCacheValidatedAt }
+  }
+
+  let cacheItems = emojis.map(@(item) {
+    return {
+      text: item.text,
+      aliasText: item.aliasText,
+      sourceIndex: item.sourceIndex
+    }
+  })
+
+  Mk:save(TARGET_CACHE_KEY, {
+    version: TARGET_CACHE_VERSION,
+    savedAt: targetListCacheSavedAt,
+    validatedAt: targetListCacheValidatedAt,
+    serverUrl: SERVER_URL,
+    searchSignature: getSearchWordsSignature(),
+    sourceCount: CUSTOM_EMOJIS.len,
+    targetCount: cacheItems.len,
+    guards: buildSourceGuards(),
+    items: cacheItems
+  })
+}
+
+// ============================================================================
+// 状態
+// ============================================================================
+
+var normalizedSearchWords = []
+var searchWordsSignature = ""
+
+var emojis = []
+// 名前またはタグが検索条件に一致するショートコードと、その高速索引
+var targetEmojiTexts = []
+var targetEmojiIndex = {}
+var targetEmojiByText = {}
+var targetListCacheSavedAt = 0
+var targetListCacheValidatedAt = 0
+// trueの間は21日スナップショットから直接起動しています。抽選された1個だけ現在値を確認します。
+var targetCacheSnapshotActive = false
+// 総絵文字数が変わった場合は、カテゴリキャッシュを使わず全ジャンル再抽出を強制します。
+var targetCacheForceFullScan = false
+// 対象一覧の保存位置だけがずれた場合に使う、名前索引による軽量修復状態
+var targetCacheRepairItems = []
+var targetCacheRepairIndex = {}
+var targetCacheRepairExpectedCount = 0
+
+var emojisCollection = []
+var collectionIndex = {}
+var currentCollectedCache = []
+var unavailableCollectedCache = []
+var rateTextCache = ""
+var collectionStatsDirty = true
+var stateNeedsRepair = false
+
+// 通常起動時のカテゴリキャッシュ
+var discoveredTargetCategories = []
+var discoveredTargetCategoryIndex = {}
+var cachedTargetCategories = []
+var cachedTargetCategoryIndex = {}
+var cachedTargetCount = 0
+var categoryCacheSavedAt = 0
+var scanMode = "full"
+var didAutomaticFullFallback = false
+
+var lastDate = null
+var lastEmoji = null
+var lastNewTextIndex = -1
+var missStreak = 0
+
+var emoji = null
+var emojiText = ""
+var aliasText = ""
+var postButton = "投稿する"
+var petpetX = 0
+var petpetY = -2.5
+var backupInput = ""
+
+// 通常起動時のカスタム絵文字分割走査
+var scanIndex = 0
+var scanTotal = 0
+var scanLastProgressAt = 0
+
+// バックアップ復元時だけ行う、全サーバー照合用の状態
+var pendingRestoreItems = []
+var pendingRestoreIndex = {}
+var restoreServerEmojiTexts = []
+var restoreServerEmojiIndex = {}
+var restoreTargetEmojiTexts = []
+var restoreTargetEmojiIndex = {}
+var restoreTargetEmojiObjects = []
+var restoreDiscoveredCategories = []
+var restoreDiscoveredCategoryIndex = {}
+var restoreScanIndex = 0
+var restoreScanTotal = 0
+var restoreLastProgressAt = 0
+
+// ============================================================================
+// 保存・復元
+// ============================================================================
+
+@isState(value) {
+  if (Core:type(value) != "obj") {
+    return false
+  }
+  return Core:type(value.items) == "arr"
+}
+
+@getSavedAt(value) {
+  if (!isState(value)) {
+    return -1
+  }
+  if (Core:type(value.savedAt) == "num") {
+    return value.savedAt
+  }
+  return 0
+}
+
+@mergeCollection(items) {
+  if (Core:type(items) != "arr") {
+    return 0
+  }
+
+  var added = 0
+  each let item, items {
+    if (Core:type(item) == "str" && !indexHas(collectionIndex, item)) {
+      emojisCollection.push(item)
+      indexAdd(collectionIndex, item)
+      added += 1
+    }
+  }
+
+  if (added > 0) {
+    collectionStatsDirty = true
+  }
+  return added
+}
+
+@applyMetadata(value) {
+  if (!isState(value)) {
+    return null
+  }
+
+  if (Core:type(value.lastDate) == "str") {
+    lastDate = value.lastDate
+  }
+
+  if (Core:type(value.lastEmoji) == "str") {
+    lastEmoji = value.lastEmoji
+  }
+
+  // v2以降で、その日の初獲得表示に使った文の番号を保持します。
+  // -1は「その日の抽選は初獲得ではない」を表します。
+  // 旧保存データには項目がないため、その場合は通常表示として安全に移行します。
+  if (Core:type(value.lastNewTextIndex) == "num") {
+    lastNewTextIndex = Math:floor(value.lastNewTextIndex)
+  } else {
+    lastNewTextIndex = -1
+  }
+
+  if (Core:type(value.missStreak) == "num") {
+    missStreak = Math:max(0, Math:floor(value.missStreak))
+  }
+}
+
+@getStoredItems(value) {
+  if (isState(value)) {
+    return value.items
+  }
+  if (Core:type(value) == "arr") {
+    return value
+  }
+  return []
+}
+
+@loadCollectionState() {
+  let primary = Mk:load(STATE_KEY)
+  let backup = Mk:load(STATE_BACKUP_KEY)
+  let mirror = Mk:load(COLLECTION_MIRROR_KEY)
+
+  emojisCollection = []
+  collectionIndex = {}
+  stateNeedsRepair = false
+
+  let primaryIsState = isState(primary)
+  let backupIsState = isState(backup)
+  let mirrorIsArray = Core:type(mirror) == "arr"
+
+  if (!primaryIsState || !backupIsState || !mirrorIsArray) {
+    stateNeedsRepair = true
+  }
+
+  // 新しい方のメタデータを採用する
+  if (primaryIsState && backupIsState) {
+    if (getSavedAt(primary) >= getSavedAt(backup)) {
+      applyMetadata(primary)
+    } else {
+      applyMetadata(backup)
+    }
+    if (getSavedAt(primary) != getSavedAt(backup)) {
+      stateNeedsRepair = true
+    }
+  } elif (primaryIsState) {
+    applyMetadata(primary)
+  } elif (backupIsState) {
+    applyMetadata(backup)
+  }
+
+  // コレクション本体は全保存先を合流し、片方だけに残った獲得も救う。
+  let primaryItems = getStoredItems(primary)
+  let backupItems = getStoredItems(backup)
+  let mirrorItems = getStoredItems(mirror)
+
+  mergeCollection(primaryItems)
+  if (mergeCollection(backupItems) > 0) {
+    stateNeedsRepair = true
+  }
+  if (mergeCollection(mirrorItems) > 0) {
+    stateNeedsRepair = true
+  }
+
+  if (primaryItems.len != emojisCollection.len || backupItems.len != emojisCollection.len || mirrorItems.len != emojisCollection.len) {
+    stateNeedsRepair = true
+  }
+}
+
+@saveCollectionState(collectionChanged) {
+  let state = {
+    version: 2,
+    savedAt: Date:now(),
+    items: emojisCollection,
+    lastDate: lastDate,
+    lastEmoji: lastEmoji,
+    lastNewTextIndex: lastNewTextIndex,
+    missStreak: missStreak
+  }
+
+  // 同じブラウザー内での単一キー破損・上書きに備えて二重保存
+  Mk:save(STATE_BACKUP_KEY, state)
+  Mk:save(STATE_KEY, state)
+
+  // コレクションに変化があった場合か、読み込み時に不整合を救出した場合だけミラーを書き直す。
+  if (collectionChanged || stateNeedsRepair) {
+    Mk:save(COLLECTION_MIRROR_KEY, emojisCollection)
+  }
+  stateNeedsRepair = false
+}
+
+// --------------------------------------------------------------------------
+// 外部バックアップ用の小さなバイナリ形式
+// --------------------------------------------------------------------------
+
+@backupFailure(message) {
+  return {
+    ok: false,
+    message: message
+  }
+}
+
+@appendBytes(output, input) {
+  each let byte, input {
+    output.push(byte)
+  }
+}
+
+// 0以上の整数を7bit単位の可変長整数へ変換する
+@writeVarint(output, value) {
+  var remaining = Math:floor(Math:max(0, value))
+
+  loop {
+    var byte = remaining % 128
+    remaining = Math:floor(remaining / 128)
+
+    if (remaining > 0) {
+      byte += 128
+    }
+
+    output.push(byte)
+    if (remaining == 0) break
+  }
+}
+
+@readVarint(input, startIndex) {
+  var index = startIndex
+  var value = 0
+  var multiplier = 1
+  var count = 0
+
+  loop {
+    if (index >= input.len) {
+      return backupFailure("可変長整数の途中でデータが終わっています。")
+    }
+
+    let byte = input[index]
+    if (Core:type(byte) != "num") {
+      return backupFailure("バックアップ内に数値ではないデータがあります。")
+    }
+    if (byte < 0 || byte > 255 || Math:floor(byte) != byte) {
+      return backupFailure("バックアップ内に不正なバイトがあります。")
+    }
+
+    value += (byte % 128) * multiplier
+    index += 1
+    count += 1
+
+    if (byte < 128) break
+    if (count >= 6) {
+      return backupFailure("可変長整数が長すぎます。")
+    }
+
+    multiplier = multiplier * 128
+  }
+
+  return {
+    ok: true,
+    value: value,
+    index: index
+  }
+}
+
+@readBackupString(input, startIndex, maxBytes, label) {
+  let lengthResult = readVarint(input, startIndex)
+  if (!lengthResult.ok) {
+    return lengthResult
+  }
+
+  let length = lengthResult.value
+  if (length > maxBytes) {
+    return backupFailure(`{label}が長すぎます。`)
+  }
+
+  if (lengthResult.index + length > input.len) {
+    return backupFailure(`{label}の途中でデータが終わっています。`)
+  }
+
+  let bytes = input.slice(lengthResult.index, lengthResult.index + length)
+  return {
+    ok: true,
+    value: Str:from_utf8_bytes(bytes),
+    index: lengthResult.index + length
+  }
+}
+
+@commonPrefixLength(a, b) {
+  var length = 0
+  let limit = Math:min(a.len, b.len)
+
+  // 条件式内で配列範囲外を参照しないよう、比較をループ内へ分ける
+  while length < limit {
+    if (a[length] != b[length]) break
+    length += 1
+  }
+
+  return length
+}
+
+// 獲得順を維持したまま、直前の名前との共通接頭辞を省略する
+@encodeBackupPayload() {
+  var output = [BACKUP_PAYLOAD_VERSION]
+  var canStripColons = true
+
+  each let item, emojisCollection {
+    if (Core:type(item) != "str") {
+      canStripColons = false
+    } elif (item.len < 2 || !item.starts_with(":") || !item.ends_with(":")) {
+      canStripColons = false
+    }
+  }
+
+  // flags bit 0: 全項目の先頭・末尾のコロンを省略
+  output.push(if (canStripColons) { 1 } else { 0 })
+  writeVarint(output, emojisCollection.len)
+
+  var previousBytes = []
+  each let item, emojisCollection {
+    let storedText = if (canStripColons) {
+      item.slice(1, item.len - 1)
+    } else {
+      item
+    }
+
+    let currentBytes = storedText.to_utf8_byte_arr()
+    let prefixLength = commonPrefixLength(previousBytes, currentBytes)
+    let suffixBytes = currentBytes.slice(prefixLength, currentBytes.len)
+
+    writeVarint(output, prefixLength)
+    writeVarint(output, suffixBytes.len)
+    appendBytes(output, suffixBytes)
+    previousBytes = currentBytes
+  }
+
+  // 外部バックアップはコレクションだけを対象にする。
+  // 最終抽選日・最終絵文字・天井カウントはサーバー固有のため保存しない。
+  // 将来拡張用の予約欄を「なし／0」として保存する。
+  output.push(0)
+  output.push(0)
+  writeVarint(output, 0)
+  return output
+}
+
+@decodeBackupPayload(input) {
+  if (input.len < 2) {
+    return backupFailure("圧縮データが短すぎます。")
+  }
+
+  var cursor = 0
+  let payloadVersion = input[cursor]
+  cursor += 1
+
+  if (payloadVersion != BACKUP_PAYLOAD_VERSION) {
+    return backupFailure("未対応のバックアップ内部バージョンです。")
+  }
+
+  let flags = input[cursor]
+  cursor += 1
+  if (flags != 0 && flags != 1) {
+    return backupFailure("未対応の圧縮フラグです。")
+  }
+  let restoreColons = flags == 1
+
+  let countResult = readVarint(input, cursor)
+  if (!countResult.ok) {
+    return countResult
+  }
+  cursor = countResult.index
+
+  let itemCount = countResult.value
+  if (itemCount > BACKUP_MAX_ITEMS) {
+    return backupFailure("保存されている絵文字数が多すぎます。")
+  }
+
+  var items = []
+  var previousBytes = []
+
+  for let itemIndex, itemCount {
+    let prefixResult = readVarint(input, cursor)
+    if (!prefixResult.ok) {
+      return prefixResult
+    }
+    cursor = prefixResult.index
+
+    let suffixResult = readVarint(input, cursor)
+    if (!suffixResult.ok) {
+      return suffixResult
+    }
+    cursor = suffixResult.index
+
+    let prefixLength = prefixResult.value
+    let suffixLength = suffixResult.value
+
+    if (prefixLength > previousBytes.len) {
+      return backupFailure(`{itemIndex + 1}個目の共通接頭辞が不正です。`)
+    }
+    if (suffixLength > BACKUP_MAX_STRING_BYTES) {
+      return backupFailure(`{itemIndex + 1}個目の名前が長すぎます。`)
+    }
+    if (cursor + suffixLength > input.len) {
+      return backupFailure(`{itemIndex + 1}個目の名前の途中でデータが終わっています。`)
+    }
+
+    let suffixBytes = input.slice(cursor, cursor + suffixLength)
+    cursor += suffixLength
+
+    let currentBytes = previousBytes.slice(0, prefixLength).concat(suffixBytes)
+    if (currentBytes.len > BACKUP_MAX_STRING_BYTES) {
+      return backupFailure(`{itemIndex + 1}個目の名前が長すぎます。`)
+    }
+
+    var item = Str:from_utf8_bytes(currentBytes)
+    if (restoreColons) {
+      item = `:{item}:`
+    }
+    if (item == "") {
+      return backupFailure(`{itemIndex + 1}個目の名前が空です。`)
+    }
+
+    items.push(item)
+    previousBytes = currentBytes
+  }
+
+  if (cursor >= input.len) {
+    return backupFailure("日付情報がありません。")
+  }
+
+  let hasLastDate = input[cursor]
+  cursor += 1
+  if (hasLastDate != 0 && hasLastDate != 1) {
+    return backupFailure("日付情報の形式が不正です。")
+  }
+
+  var decodedLastDate = null
+  if (hasLastDate == 1) {
+    let dateResult = readBackupString(input, cursor, BACKUP_MAX_STRING_BYTES, "最終抽選日")
+    if (!dateResult.ok) {
+      return dateResult
+    }
+    decodedLastDate = dateResult.value
+    cursor = dateResult.index
+  }
+
+  if (cursor >= input.len) {
+    return backupFailure("最終絵文字情報がありません。")
+  }
+
+  let lastEmojiMode = input[cursor]
+  cursor += 1
+  var decodedLastEmoji = null
+
+  if (lastEmojiMode == 1) {
+    let indexResult = readVarint(input, cursor)
+    if (!indexResult.ok) {
+      return indexResult
+    }
+    cursor = indexResult.index
+
+    if (indexResult.value >= items.len) {
+      return backupFailure("最終絵文字の参照番号が不正です。")
+    }
+    decodedLastEmoji = items[indexResult.value]
+  } elif (lastEmojiMode == 2) {
+    let emojiResult = readBackupString(input, cursor, BACKUP_MAX_STRING_BYTES, "最終絵文字")
+    if (!emojiResult.ok) {
+      return emojiResult
+    }
+    decodedLastEmoji = emojiResult.value
+    cursor = emojiResult.index
+  } elif (lastEmojiMode != 0) {
+    return backupFailure("最終絵文字情報の形式が不正です。")
+  }
+
+  let streakResult = readVarint(input, cursor)
+  if (!streakResult.ok) {
+    return streakResult
+  }
+  cursor = streakResult.index
+
+  if (cursor != input.len) {
+    return backupFailure("圧縮データの末尾に余分な内容があります。")
+  }
+
+  return {
+    ok: true,
+    value: {
+      items: items,
+      lastDate: decodedLastDate,
+      lastEmoji: decodedLastEmoji,
+      missStreak: streakResult.value
+    }
+  }
+}
+
+@uint32ToBytes(value) {
+  let normalized = Math:floor(value % 4294967296)
+  return [
+    Math:floor(normalized / 16777216) % 256,
+    Math:floor(normalized / 65536) % 256,
+    Math:floor(normalized / 256) % 256,
+    normalized % 256
+  ]
+}
+
+@bytesToUint32(bytes) {
+  return bytes[0] * 16777216 + bytes[1] * 65536 + bytes[2] * 256 + bytes[3]
+}
+
+// 転記ミスや欠落の検出用。改ざん防止用の暗号学的ハッシュではない
+@adler32(bytes) {
+  var a = 1
+  var b = 0
+
+  each let byte, bytes {
+    a = (a + byte) % 65521
+    b = (b + a) % 65521
+  }
+
+  return b * 65536 + a
+}
+
+// 乱数風のバイト列を加減するだけの簡易難読化。暗号化ではない
+@transformBackupBytes(input, nonce, decode) {
+  var state = ((nonce % (BACKUP_LCG_MOD - 1)) + BACKUP_LCG_OFFSET) % BACKUP_LCG_MOD
+  if (state == 0) {
+    state = 1
+  }
+
+  // 先頭部分にもnonceの影響を十分に回す
+  for 3 {
+    state = (state * BACKUP_LCG_MULTIPLIER) % BACKUP_LCG_MOD
+  }
+
+  var output = []
+  each let byte, input {
+    state = (state * BACKUP_LCG_MULTIPLIER) % BACKUP_LCG_MOD
+    let mask = state % 256
+
+    output.push(if (decode) {
+      (byte - mask + 256) % 256
+    } else {
+      (byte + mask) % 256
+    })
+  }
+
+  return output
+}
+
+@base64UrlEncode(bytes) {
+  var output = []
+  var index = 0
+
+  while index < bytes.len {
+    let available = Math:min(3, bytes.len - index)
+    let b0 = bytes[index]
+    let b1 = if (available >= 2) { bytes[index + 1] } else { 0 }
+    let b2 = if (available >= 3) { bytes[index + 2] } else { 0 }
+
+    output.push(BACKUP_BASE64URL.pick(Math:floor(b0 / 4)))
+    output.push(BACKUP_BASE64URL.pick((b0 % 4) * 16 + Math:floor(b1 / 16)))
+
+    if (available >= 2) {
+      output.push(BACKUP_BASE64URL.pick((b1 % 16) * 4 + Math:floor(b2 / 64)))
+    }
+    if (available >= 3) {
+      output.push(BACKUP_BASE64URL.pick(b2 % 64))
+    }
+
+    index += available
+  }
+
+  return output.join("")
+}
+
+@base64UrlDecode(text) {
+  if (Core:type(text) != "str") {
+    return backupFailure("Base64URL部分が文字列ではありません。")
+  }
+  if (text.len % 4 == 1) {
+    return backupFailure("Base64URL部分の長さが不正です。")
+  }
+
+  var output = []
+  var index = 0
+
+  while index < text.len {
+    let available = Math:min(4, text.len - index)
+    if (available < 2) {
+      return backupFailure("Base64URL部分が途中で終わっています。")
+    }
+
+    let v0 = BACKUP_BASE64URL.index_of(text.pick(index))
+    let v1 = BACKUP_BASE64URL.index_of(text.pick(index + 1))
+    let v2 = if (available >= 3) { BACKUP_BASE64URL.index_of(text.pick(index + 2)) } else { 0 }
+    let v3 = if (available >= 4) { BACKUP_BASE64URL.index_of(text.pick(index + 3)) } else { 0 }
+
+    if (v0 < 0 || v1 < 0 || v2 < 0 || v3 < 0) {
+      return backupFailure("Base64URL部分に使えない文字があります。")
+    }
+    if (available == 2 && v1 % 16 != 0) {
+      return backupFailure("Base64URL部分の末尾が不正です。")
+    }
+    if (available == 3 && v2 % 4 != 0) {
+      return backupFailure("Base64URL部分の末尾が不正です。")
+    }
+
+    output.push(v0 * 4 + Math:floor(v1 / 16))
+    if (available >= 3) {
+      output.push((v1 % 16) * 16 + Math:floor(v2 / 4))
+    }
+    if (available >= 4) {
+      output.push((v2 % 4) * 64 + v3)
+    }
+
+    index += available
+  }
+
+  return {
+    ok: true,
+    bytes: output
+  }
+}
+
+@makeBackupText() {
+  let compressed = encodeBackupPayload()
+  let nonce = (Math:rnd(0, 65535) * 65536 + Math:rnd(0, 65535) + (Date:now() % 4294967296)) % 4294967296
+  let checksum = adler32(compressed)
+  let obfuscated = transformBackupBytes(compressed, nonce, false)
+
+  return `{BACKUP_PREFIX}.{base64UrlEncode(uint32ToBytes(nonce))}.{base64UrlEncode(uint32ToBytes(checksum))}.{base64UrlEncode(obfuscated)}`
+}
+
+@parseBackupText(source) {
+  if (source.len > BACKUP_MAX_TEXT_LENGTH) {
+    return backupFailure("バックアップ文字列が長すぎます。")
+  }
+
+  let parts = source.split(".")
+  if (parts.len != 4 || parts[0] != BACKUP_PREFIX) {
+    return backupFailure(`{BACKUP_PREFIX}. で始まる新形式のバックアップではありません。旧JSON形式は復元できません。`)
+  }
+
+  let nonceResult = base64UrlDecode(parts[1])
+  if (!nonceResult.ok) {
+    return nonceResult
+  }
+  if (nonceResult.bytes.len != 4) {
+    return backupFailure("nonceの長さが不正です。")
+  }
+
+  let checksumResult = base64UrlDecode(parts[2])
+  if (!checksumResult.ok) {
+    return checksumResult
+  }
+  if (checksumResult.bytes.len != 4) {
+    return backupFailure("チェックサムの長さが不正です。")
+  }
+
+  let payloadResult = base64UrlDecode(parts[3])
+  if (!payloadResult.ok) {
+    return payloadResult
+  }
+  if (payloadResult.bytes.len == 0) {
+    return backupFailure("圧縮データが空です。")
+  }
+
+  let nonce = bytesToUint32(nonceResult.bytes)
+  let expectedChecksum = bytesToUint32(checksumResult.bytes)
+  let compressed = transformBackupBytes(payloadResult.bytes, nonce, true)
+  let actualChecksum = adler32(compressed)
+
+  if (actualChecksum != expectedChecksum) {
+    return backupFailure("チェックサムが一致しません。文字列の欠落・転記ミス・書き換えがないか確認してください。")
+  }
+
+  return decodeBackupPayload(compressed)
+}
+
+// バックアップ内のショートコードを、復元先サーバーでの状態ごとに分ける。
+// リスト上の番号では照合せず、ショートコード文字列そのもので照合する。
+@classifyRestoredItems(items) {
+  var available = []
+  var outsideTarget = []
+  var missing = []
+  var availableIndex = {}
+  var outsideTargetIndex = {}
+  var missingIndex = {}
+
+  each let item, items {
+    if (Core:type(item) == "str") {
+      if (indexHas(restoreTargetEmojiIndex, item)) {
+        if (!indexHas(availableIndex, item)) {
+          available.push(item)
+          indexAdd(availableIndex, item)
+        }
+      } elif (indexHas(restoreServerEmojiIndex, item)) {
+        // 同じショートコードは存在するが、復元先では名前・タグが検索条件外
+        if (!indexHas(outsideTargetIndex, item)) {
+          outsideTarget.push(item)
+          indexAdd(outsideTargetIndex, item)
+        }
+      } else {
+        if (!indexHas(missingIndex, item)) {
+          missing.push(item)
+          indexAdd(missingIndex, item)
+        }
+      }
+    }
+  }
+
+  return {
+    available: available,
+    outsideTarget: outsideTarget,
+    missing: missing
+  }
+}
+
+@restoreValidationUi() {
+  Ui:render([
+    Ui:C:container({
+      align: "center",
+      children: [
+        Ui:C:mfm({ text: `復元先の乳首を確認しています {defaultWaitingEmoji}` }),
+        Ui:C:text({
+          text: "このサーバーのカスタム絵文字と照合しています…"
+        }, "restoreProgress")
+      ]
+    })
+  ])
+}
+
+@updateRestoreProgress(force) {
+  let now = Date:now()
+  if (!force && restoreLastProgressAt > 0 && now - restoreLastProgressAt < progressUpdateIntervalMs) {
+    return null
+  }
+  restoreLastProgressAt = now
+
+  let percent = if (restoreScanTotal == 0) {
+    100
+  } else {
+    Math:floor((restoreScanIndex / restoreScanTotal) * 100)
+  }
+
+  Ui:get("restoreProgress").update({
+    text: `このサーバーのカスタム絵文字と照合しています… {restoreScanIndex}/{restoreScanTotal}（{percent}%）`
+  })
+}
+
+@restoreBackup() {
+  let source = backupInput.trim()
+
+  if (source == "") {
+    Mk:dialog("復元できません", "バックアップ文字列が空です。", "error")
+    return null
+  }
+
+  let decoded = parseBackupText(source)
+  if (!decoded.ok) {
+    Mk:dialog("復元できません", decoded.message, "error")
+    return null
+  }
+
+  // 通常起動で対象一覧キャッシュを使っていても、復元時だけは全サーバーを確認する。
+  // これにより、別サーバーに存在しない絵文字を誤って復元しない。
+  pendingRestoreItems = decoded.value.items
+  pendingRestoreIndex = {}
+  each let item, pendingRestoreItems {
+    indexAdd(pendingRestoreIndex, item)
+  }
+
+  restoreServerEmojiTexts = []
+  restoreServerEmojiIndex = {}
+  restoreTargetEmojiTexts = []
+  restoreTargetEmojiIndex = {}
+  restoreTargetEmojiObjects = []
+  restoreDiscoveredCategories = []
+  restoreDiscoveredCategoryIndex = {}
+  restoreScanIndex = 0
+  restoreScanTotal = CUSTOM_EMOJIS.len
+  restoreLastProgressAt = 0
+
+  restoreValidationUi()
+  Async:timeout(initialScanDelayMs, scanRestoreEmojisChunk)
+}
+
+@scanRestoreEmojisChunk() {
+  let startedAt = Date:now()
+  var processed = 0
+
+  while restoreScanIndex < restoreScanTotal {
+    let item = CUSTOM_EMOJIS[restoreScanIndex]
+
+    if (Core:type(item) == "obj" && Core:type(item.name) == "str") {
+      let text = `:{item.name}:`
+
+      // バックアップに含まれるショートコードだけ詳しく調べる。
+      // pendingRestoreItems.incl(text)ではなく索引を使うため、件数が多くても線形検索を繰り返しません。
+      if (indexHas(pendingRestoreIndex, text)) {
+        if (!indexHas(restoreServerEmojiIndex, text)) {
+          restoreServerEmojiTexts.push(text)
+          indexAdd(restoreServerEmojiIndex, text)
+        }
+
+        if (isTargetEmoji(item.name, item.aliases)) {
+          if (!indexHas(restoreTargetEmojiIndex, text)) {
+            restoreTargetEmojiTexts.push(text)
+            indexAdd(restoreTargetEmojiIndex, text)
+            restoreTargetEmojiObjects.push({
+              text: text,
+              aliasText: makeAliasText(text, item.aliases),
+              sourceIndex: restoreScanIndex
+            })
+          }
+
+          let categoryKey = getCategoryKey(item.category)
+          if (!indexHas(restoreDiscoveredCategoryIndex, categoryKey)) {
+            restoreDiscoveredCategories.push(categoryKey)
+            indexAdd(restoreDiscoveredCategoryIndex, categoryKey)
+          }
+        }
+      }
+    }
+
+    restoreScanIndex += 1
+    processed += 1
+
+    if (processed >= scanChunkSize) break
+    if (processed % scanTimeCheckInterval == 0 && Date:now() - startedAt >= scanTimeBudgetMs) break
+  }
+
+  let finished = restoreScanIndex >= restoreScanTotal
+  updateRestoreProgress(finished)
+
+  if (!finished) {
+    Async:timeout(scanDelayMs, scanRestoreEmojisChunk)
+  } else {
+    finishRestore()
+  }
+}
+
+@finishRestore() {
+  // ここまで全検査が成功してから保存データを変更する。
+  let restoreItems = classifyRestoredItems(pendingRestoreItems)
+
+  // 起動時のキャッシュに入っていなかった有効な絵文字が復元対象なら、
+  // 現在の画面でも正しくコレクション・獲得率へ反映する。
+  each let restoredEmoji, restoreTargetEmojiObjects {
+    if (!indexHas(targetEmojiIndex, restoredEmoji.text)) {
+      emojis.push(restoredEmoji)
+    }
+  }
+  normalizeTargetEmojis(false)
+  extendTargetCategoryCache(restoreDiscoveredCategories)
+  // 復元による追記ではキャッシュ期限を延長しません。
+  persistTargetEmojiCache(false, false)
+
+  let added = mergeCollection(restoreItems.available)
+  let alreadyCollected = restoreItems.available.len - added
+  let outsideTargetCount = restoreItems.outsideTarget.len
+  let missingCount = restoreItems.missing.len
+
+  // 外部バックアップからはコレクションだけを復元する。
+  // サーバーごとに絵文字構成が異なるため、天井・最終抽選状態は引き継がない。
+  if (added > 0 || stateNeedsRepair) {
+    saveCollectionState(added > 0)
+  }
+
+  var restoreMessage = `チェックサムは正常です。{added}個の乳首を追加しました。`
+  if (alreadyCollected > 0) {
+    restoreMessage = `{restoreMessage}{Str:lf}{alreadyCollected}個はすでに集めていました。`
+  }
+  if (outsideTargetCount > 0) {
+    restoreMessage = `{restoreMessage}{Str:lf}{Str:lf}このサーバーにはありますが、名前やタグが検索条件に当てはまらない{outsideTargetCount}個の絵文字は復元していません。`
+  }
+  if (missingCount > 0) {
+    restoreMessage = `{restoreMessage}{Str:lf}{Str:lf}このサーバーにいない{missingCount}個の乳首は居なくなってしまいました・・・{Str:lf}存在しないため復元していません。`
+  }
+
+  pendingRestoreItems = []
+  pendingRestoreIndex = {}
+  restoreServerEmojiTexts = []
+  restoreServerEmojiIndex = {}
+  restoreTargetEmojiTexts = []
+  restoreTargetEmojiIndex = {}
+  restoreTargetEmojiObjects = []
+  restoreDiscoveredCategories = []
+  restoreDiscoveredCategoryIndex = {}
+
+  Mk:dialog("復元しました", restoreMessage, "success")
+  collectionUi()
+}
+
+// ============================================================================
+// コレクション集計
+// ============================================================================
+
+@rebuildCollectionStats() {
+  if (!collectionStatsDirty) {
+    return null
+  }
+
+  currentCollectedCache = []
+  unavailableCollectedCache = []
+
+  // 旧版と同じく、獲得した順番を維持する。
+  each let text, emojisCollection {
+    if (indexHas(targetEmojiIndex, text)) {
+      currentCollectedCache.push(text)
+    } else {
+      unavailableCollectedCache.push(text)
+    }
+  }
+
+  let percent = if (emojis.len == 0) {
+    0
+  } else {
+    Math:floor((currentCollectedCache.len / emojis.len) * 10000) / 100
+  }
+  rateTextCache = `{collectionName}率：{percent}%`
+  collectionStatsDirty = false
+}
+
+@getCurrentCollected() {
+  rebuildCollectionStats()
+  return currentCollectedCache
+}
+
+@getUnavailableCollected() {
+  rebuildCollectionStats()
+  return unavailableCollectedCache
+}
+
+@getRateText() {
+  rebuildCollectionStats()
+  return rateTextCache
+}
+
+// ============================================================================
+// 抽選
+// ============================================================================
+
+@clampIndex(index, length) {
+  if (length <= 1) {
+    return 0
+  }
+
+  // 念のため配列の範囲内に収める
+  return Math:min(Math:max(Math:floor(index), 0), length - 1)
+}
+
+@prepareTargetCacheRepairFromCurrentEmojis() {
+  targetCacheRepairItems = []
+  targetCacheRepairIndex = {}
+
+  each let item, emojis {
+    if (Core:type(item) == "obj" && Core:type(item.text) == "str" && !indexHas(targetCacheRepairIndex, item.text)) {
+      targetCacheRepairItems.push(item.text)
+      indexAdd(targetCacheRepairIndex, item.text)
+    }
+  }
+
+  targetCacheRepairExpectedCount = targetCacheRepairItems.len
+}
+
+@refreshSelectedSnapshotEmoji() {
+  if (!targetCacheSnapshotActive) {
+    return true
+  }
+  if (Core:type(emoji) != "obj" || Core:type(emoji.text) != "str" || Core:type(emoji.sourceIndex) != "num") {
+    return false
+  }
+
+  let sourceIndex = Math:floor(emoji.sourceIndex)
+  if (sourceIndex != emoji.sourceIndex || sourceIndex < 0 || sourceIndex >= CUSTOM_EMOJIS.len) {
+    return false
+  }
+
+  let current = CUSTOM_EMOJIS[sourceIndex]
+  if (Core:type(current) != "obj" || Core:type(current.name) != "str") {
+    return false
+  }
+
+  let currentText = `:{current.name}:`
+  if (currentText != emoji.text || !isTargetEmoji(current.name, current.aliases)) {
+    return false
+  }
+
+  // 実際に表示する1個だけ、現在のタグ表示へ更新します。
+  emoji = {
+    text: currentText,
+    aliasText: makeAliasText(currentText, current.aliases),
+    sourceIndex: sourceIndex
+  }
+  indexSet(targetEmojiByText, currentText, emoji)
+  return true
+}
+
+@runDraw() {
+  // 1回だけ時刻を取得して、日付またぎで年・月・日が食い違うのを防ぐ
+  let now = Date:now()
+  let year = Date:year(now)
+  let month = Date:month(now)
+  let day = Date:day(now)
+  let dateKey = `{year}-{month}-{day}`
+
+  // AiScriptの標準方式で、ユーザーIDと日付から日替わり乱数を生成する
+  let seed = `{USER_ID}{year}{month}{day}`
+  let random = Math:gen_rng(seed)
+
+  // まず通常抽選を行う
+  let naturalIndex = if (randomizeByDate) {
+    clampIndex(random(0, emojis.len - 1), emojis.len)
+  } else {
+    clampIndex(Math:rnd(0, emojis.len - 1), emojis.len)
+  }
+  emoji = emojis[naturalIndex]
+
+  let sameDailyDraw = randomizeByDate && lastDate == dateKey
+
+  // DEBUGを日付固定より優先する
+  if (DEBUG) {
+    let debugIndex = if (emojis.len > 1) { 1 } else { 0 }
+    emoji = emojis[debugIndex]
+  } elif (tenjou > 0) {
+    if (sameDailyDraw) {
+      // 天井抽選で同じ日に結果が変わらないよう、初回結果を索引から再利用する。
+      let storedEmoji = indexGet(targetEmojiByText, lastEmoji)
+      if (storedEmoji != null) {
+        emoji = storedEmoji
+      }
+    } elif (missStreak >= tenjou) {
+      // 天井に達していない通常日は未獲得配列自体を作らない。
+      var unseen = []
+      each let item, emojis {
+        if (!indexHas(collectionIndex, item.text)) {
+          unseen.push(item)
+        }
+      }
+
+      if (unseen.len > 0) {
+        // 通常抽選用randomを消費せず、投稿ボタン等の結果をずらさない
+        let pityRandom = Math:gen_rng(`{seed}:tenjou`)
+        let pityIndex = clampIndex(pityRandom(0, unseen.len - 1), unseen.len)
+        emoji = unseen[pityIndex]
+      }
+    }
+  }
+
+  // 21日スナップショット利用時も、実際に抽選された1個だけは現在の一覧と照合します。
+  // 削除・改名・タグ変更が見つかった場合は、保存済みショートコードの軽量再照合へ切り替えます。
+  if (!refreshSelectedSnapshotEmoji()) {
+    prepareTargetCacheRepairFromCurrentEmojis()
+    targetCacheSnapshotActive = false
+    startTargetCacheRepairScan()
+    return null
+  }
+
+  // タグ表示は通常キャッシュから再利用し、選択された1個だけ上で現在値へ更新済みです。
+  aliasText = emoji.aliasText
+
+  // 投稿ボタンと初獲得メッセージの乱数呼び出し順を維持する
+  postButton = if (postButtons.len > 0) {
+    let buttonIndex = clampIndex(random(0, postButtons.len - 1), postButtons.len)
+    postButtons[buttonIndex]
+  } else {
+    "投稿する"
+  }
+
+  let isNewEmoji = !indexHas(collectionIndex, emoji.text)
+  emojiText = `$[x2 {emoji.text}]`
+
+  // 初獲得だった日の再表示にも同じ文言を出せるよう、表示文の番号を保持します。
+  var firstAcquisitionTextIndex = -1
+  var shouldShowFirstAcquisition = isNewEmoji
+
+  if (!isNewEmoji && keepFirstAcquisitionMessageForDay && sameDailyDraw && lastNewTextIndex >= 0 && lastEmoji == emoji.text) {
+    shouldShowFirstAcquisition = true
+    firstAcquisitionTextIndex = lastNewTextIndex
+  }
+
+  if (isNewEmoji) {
+    emojisCollection.push(emoji.text)
+    indexAdd(collectionIndex, emoji.text)
+    collectionStatsDirty = true
+  }
+
+  if (shouldShowFirstAcquisition) {
+    let newTexts = getEmojiTexts(emoji.text)
+    if (newTexts.len > 0) {
+      // 初回は従来と同じ乱数位置で選び、同日再表示では保存済み番号を再利用します。
+      if (firstAcquisitionTextIndex < 0 || firstAcquisitionTextIndex >= newTexts.len) {
+        firstAcquisitionTextIndex = clampIndex(random(0, newTexts.len - 1), newTexts.len)
+      }
+      emojiText = newTexts[firstAcquisitionTextIndex]
+    }
+  }
+
+  // 同じ日を何度開いても天井カウントを増やさない
+  let isNewDraw = !randomizeByDate || !sameDailyDraw
+  if (isNewDraw) {
+    if (tenjou > 0) {
+      if (isNewEmoji) {
+        missStreak = 0
+      } else {
+        missStreak = Math:min(missStreak + 1, tenjou)
+      }
+    } else {
+      missStreak = 0
+    }
+
+    if (randomizeByDate) {
+      lastDate = dateKey
+      lastEmoji = emoji.text
+      lastNewTextIndex = if (isNewEmoji) {
+        firstAcquisitionTextIndex
+      } else {
+        -1
+      }
+    } else {
+      lastDate = null
+      lastEmoji = null
+      lastNewTextIndex = -1
+    }
+  }
+
+  // 同じ日に同じ結果を再表示しただけなら、三つの保存先を書き直さない。
+  if (isNewEmoji || isNewDraw || stateNeedsRepair) {
+    saveCollectionState(isNewEmoji)
+  }
+  resultUi()
+}
+
+// ============================================================================
+// UI
+// ============================================================================
+
+@getScanProgressText() {
+  if (scanMode == "target-repair") {
+    return `保存済みの{targetCacheRepairExpectedCount}個を軽量照合しています…`
+  }
+  if (scanMode == "cached") {
+    return `前回見つけた{cachedTargetCategories.len}ジャンルを高速確認しています…`
+  }
+
+  return "全ジャンルから乳首の居場所を確認しています…"
+}
+
+@waitingUi() {
+  // 全カスタム絵文字の走査前に、まずこの画面だけを表示します。
+  Ui:render([
+    Ui:C:container({
+      align: "center",
+      children: [
+        Ui:C:mfm({ text: `{waitingText} {defaultWaitingEmoji}` }),
+        Ui:C:text({
+          text: getScanProgressText()
+        }, "scanProgress")
+      ]
+    })
+  ])
+}
+
+@updateScanProgress(force) {
+  let now = Date:now()
+  if (!force && scanLastProgressAt > 0 && now - scanLastProgressAt < progressUpdateIntervalMs) {
+    return null
+  }
+  scanLastProgressAt = now
+
+  let percent = if (scanTotal == 0) {
+    100
+  } else {
+    Math:floor((scanIndex / scanTotal) * 100)
+  }
+
+  Ui:get("scanProgress").update({
+    text: `{getScanProgressText()} {scanIndex}/{scanTotal}（{percent}%）`
+  })
+}
+
+@mainUi() {
+  if (emojis.len == 0) {
+    noEmojiUi()
+  } else {
+    resultUi()
+  }
+}
+
+@noEmojiUi() {
+  Ui:render([
+    Ui:C:container({
+      align: "center",
+      children: [
+        Ui:C:text({
+          text: "名前またはタグに検索語を含むカスタム絵文字が見つかりませんでした。",
+          bold: true
+        }),
+        Ui:C:text({
+          text: `検索語：{searchWords.join(", ")}`
+        }),
+        Ui:C:buttons({
+          buttons: [
+            {
+              text: "保存データの確認／バックアップ",
+              onClick: collectionUi
+            },
+            {
+              text: "全ジャンルを再検索",
+              onClick: refreshTargetCategories
+            }
+          ]
+        })
+      ]
+    })
+  ])
+}
+
+@resultUi() {
+  let rateText = getRateText()
+
+  Ui:render([
+    Ui:C:container({
+      align: "center",
+      children: [
+        Ui:C:mfm({ text: `今日の{title}は？` }),
+        Ui:C:mfm({ text: emojiText }),
+        Ui:C:mfm({ text: aliasText }),
+        Ui:C:postFormButton({
+          text: postButton,
+          rounded: true,
+          primary: true,
+          form: {
+            text: `<center>今日の{title} は{Str:lf}$[tada.speed=0s $[tada.speed=0s {emoji.text}]]{Str:lf}{aliasText}{Str:lf}{rateText} #ちくびあつめ {THIS_URL}</center>`
+          }
+        }),
+        Ui:C:buttons({
+          buttons: [
+            {
+              text: collectionButton,
+              onClick: collectionUi
+            },
+            {
+              text: "なでる",
+              onClick: drawPetpet
+            }
+          ]
+        })
+      ]
+    })
+  ])
+}
+
+@collectionUi() {
+  let current = getCurrentCollected()
+  let unavailable = getUnavailableCollected()
+  let listText = if (current.len > 0) {
+    current.join(" ")
+  } else {
+    "まだ集めていません"
+  }
+
+  var unavailableText = ""
+  if (unavailable.len > 0) {
+    unavailableText = `{Str:lf}現在の検索条件外・このサーバーにいないものとして保存中：{unavailable.len}個`
+  }
+
+  Ui:render([
+    Ui:C:buttons({
+      buttons: [
+        {
+          text: "戻る",
+          onClick: mainUi
+        },
+        {
+          text: "バックアップ／復元",
+          onClick: backupUi
+        },
+        {
+          text: "全ジャンルを再検索",
+          onClick: refreshTargetCategories
+        }
+      ]
+    }),
+    Ui:C:container({
+      align: "center",
+      children: [
+        Ui:C:mfm({ text: listText }),
+        Ui:C:mfm({
+          text: `{getRateText()}（{current.len}/{emojis.len}）{unavailableText}`
+        })
+      ]
+    })
+  ])
+}
+
+@backupUi() {
+  backupInput = makeBackupText()
+
+  Ui:render([
+    Ui:C:buttons({
+      buttons: [
+        {
+          text: "戻る",
+          onClick: collectionUi
+        }
+      ]
+    }),
+    Ui:C:container({
+      align: "left",
+      children: [
+        Ui:C:text({
+          text: "下の文字列をすべてコピーして保管してください。獲得内容は共通接頭辞圧縮と簡易難読化を行い、転記ミス検出用のAdler-32チェックサムを付けています。暗号化ではありません。"
+        }),
+        Ui:C:textarea({
+          label: "コレクションのバックアップ文字列",
+          caption: `復元するときは、この欄を{BACKUP_PREFIX}. で始まる文字列に置き換えてからボタンを押します。旧JSON形式には対応しません。既存データは消さずに合流し、このサーバーに存在しない絵文字と、復元先で検索条件に当てはまらない絵文字は復元しません。`,
+          default: backupInput,
+          onInput: @(text) {
+            backupInput = text
+          }
+        }),
+        Ui:C:button({
+          text: "この文字列から復元",
+          primary: true,
+          rounded: true,
+          onClick: restoreBackup
+        })
+      ]
+    })
+  ])
+}
+
+@drawPetpet() {
+  let petpetText = `$[tada.speed=0s $[tada.speed=0s {emoji.text}{Str:lf}$[position.x={petpetX},y={petpetY} :petthex:]]]`
+  let rateText = getRateText()
+
+  Ui:render([
+    Ui:C:container({
+      align: "left",
+      children: [
+        Ui:C:button({
+          text: "もどる",
+          onClick: resultUi
+        })
+      ]
+    }),
+    Ui:C:container({
+      align: "center",
+      children: [
+        Ui:C:mfm({ text: `{title}なでなでモード` }),
+        Ui:C:mfm({ text: petpetText }),
+        Ui:C:postFormButton({
+          text: postButton,
+          rounded: true,
+          primary: true,
+          form: {
+            text: `<center>今日の{title} をなでました{Str:lf}{Str:lf}{petpetText}{Str:lf}$[position.y=-3 {aliasText}{Str:lf}{rateText} #ちくびあつめ {THIS_URL}]</center>`
+          }
+        }),
+        Ui:C:button({
+          text: "↑",
+          onClick: @() {
+            movePetpet(MOVE_UP)
+          }
+        }),
+        Ui:C:buttons({
+          buttons: [
+            {
+              text: "←",
+              onClick: @() {
+                movePetpet(MOVE_LEFT)
+              }
+            },
+            {
+              text: "↓",
+              onClick: @() {
+                movePetpet(MOVE_DOWN)
+              }
+            },
+            {
+              text: "→",
+              onClick: @() {
+                movePetpet(MOVE_RIGHT)
+              }
+            }
+          ]
+        })
+      ]
+    })
+  ])
+}
+
+@movePetpet(direction) {
+  if (direction == MOVE_LEFT && petpetX > -2) {
+    petpetX = Math:round((petpetX - 0.1) * 10) / 10
+  } elif (direction == MOVE_UP && petpetY > -3.5) {
+    petpetY = Math:round((petpetY - 0.1) * 10) / 10
+  } elif (direction == MOVE_DOWN && petpetY < 1) {
+    petpetY = Math:round((petpetY + 0.1) * 10) / 10
+  } elif (direction == MOVE_RIGHT && petpetX < 1.5) {
+    petpetX = Math:round((petpetX + 0.1) * 10) / 10
+  }
+
+  drawPetpet()
+}
+
+// ============================================================================
+// 初期化
+// ============================================================================
+
+@normalizeTargetEmojis(alreadySorted) {
+  // サーバー側の一覧順が変わっても日替わり抽選の対応先が変わりにくいよう、
+  // 通常検索後はショートコード順へ正規化する。21日キャッシュは保存時点で整列済みです。
+  if (!alreadySorted) {
+    emojis.sort(@(a, b) {
+      return Str:lt(a.text, b.text)
+    })
+  }
+
+  var uniqueEmojis = []
+  targetEmojiTexts = []
+  targetEmojiIndex = {}
+  targetEmojiByText = {}
+
+  each let item, emojis {
+    if (Core:type(item) == "obj" && Core:type(item.text) == "str" && Core:type(item.aliasText) == "str" && Core:type(item.sourceIndex) == "num") {
+      if (!indexHas(targetEmojiIndex, item.text)) {
+        uniqueEmojis.push(item)
+        targetEmojiTexts.push(item.text)
+        indexAdd(targetEmojiIndex, item.text)
+        indexSet(targetEmojiByText, item.text, item)
+      }
+    }
+  }
+
+  emojis = uniqueEmojis
+  collectionStatsDirty = true
+}
+
+@finishInitialization() {
+  normalizeTargetEmojis(false)
+
+  if (scanMode == "target-repair") {
+    if (emojis.len == targetCacheRepairExpectedCount) {
+      // 一覧順だけが変わっていたケース。期限を延ばさず、新しい位置だけ保存し直します。
+      extendTargetCategoryCache(discoveredTargetCategories)
+      persistTargetEmojiCache(false, true)
+      targetCacheRepairItems = []
+      targetCacheRepairIndex = {}
+      targetCacheRepairExpectedCount = 0
+
+      if (emojis.len == 0) {
+        noEmojiUi()
+      } else {
+        runDraw()
+      }
+    } else {
+      // 削除・改名・検索条件外化が含まれる可能性があるため、通常のカテゴリ検索へ移ります。
+      targetCacheRepairItems = []
+      targetCacheRepairIndex = {}
+      targetCacheRepairExpectedCount = 0
+      targetListCacheSavedAt = 0
+      startEmojiScan(false)
+    }
+    return null
+  }
+
+  // キャッシュ内カテゴリから対象が消えた場合は、カテゴリ移動・削除の可能性がある。
+  // そのときだけ自動で一度、全ジャンル検索へ切り替える。
+  if (scanMode == "cached" && !didAutomaticFullFallback) {
+    let targetCountDecreased = cachedTargetCount > 0 && emojis.len < cachedTargetCount
+
+    if (emojis.len == 0 || targetCountDecreased) {
+      didAutomaticFullFallback = true
+      startEmojiScan(true)
+      return null
+    }
+  }
+
+  if (scanMode == "full") {
+    saveTargetCategoryCacheFromFullScan()
+  } elif (emojis.len > cachedTargetCount) {
+    // 保存済みカテゴリ内で対象が増えた場合は件数だけ更新する。
+    // savedAtは変えないため、全ジャンル検索の期限は延長しない。
+    cachedTargetCount = emojis.len
+    persistTargetCategoryCache()
+  }
+
+  // 完成した候補一覧を保存。総絵文字数が同じなら次回から最長21日、候補スナップショットを直接使う。
+  persistTargetEmojiCache(true, true)
+
+  if (emojis.len == 0) {
+    noEmojiUi()
+  } else {
+    runDraw()
+  }
+}
+
+@scanCustomEmojisChunk() {
+  let startedAt = Date:now()
+  var processed = 0
+
+  while scanIndex < scanTotal {
+    let item = CUSTOM_EMOJIS[scanIndex]
+
+    if (Core:type(item) == "obj" && Core:type(item.name) == "str") {
+      let text = `:{item.name}:`
+
+      if (scanMode == "target-repair") {
+        // 一覧順変更の修復では、保存済みショートコードだけをオブジェクト索引で照合します。
+        // 名前・タグの全検索は行わず、一致した対象だけ現在のタグを再検証します。
+        if (indexHas(targetCacheRepairIndex, text) && isTargetEmoji(item.name, item.aliases)) {
+          emojis.push({
+            text: text,
+            aliasText: makeAliasText(text, item.aliases),
+            sourceIndex: scanIndex
+          })
+
+          let repairCategoryKey = getCategoryKey(item.category)
+          if (!indexHas(discoveredTargetCategoryIndex, repairCategoryKey)) {
+            discoveredTargetCategories.push(repairCategoryKey)
+            indexAdd(discoveredTargetCategoryIndex, repairCategoryKey)
+          }
+        }
+      } else {
+        var shouldInspect = true
+        var categoryKey = null
+
+        if (scanMode == "cached") {
+          categoryKey = getCategoryKey(item.category)
+          shouldInspect = indexHas(cachedTargetCategoryIndex, categoryKey)
+        }
+
+        // キャッシュ有効中は、対象カテゴリ外ではカテゴリ名だけを確認し、
+        // 絵文字名の小文字化やタグ配列の検索を行わない。
+        if (shouldInspect && isTargetEmoji(item.name, item.aliases)) {
+          emojis.push({
+            text: text,
+            aliasText: makeAliasText(text, item.aliases),
+            sourceIndex: scanIndex
+          })
+
+          // 全検索時だけカテゴリを取得する。対象外絵文字ではカテゴリ計算も省略する。
+          if (scanMode == "full") {
+            categoryKey = getCategoryKey(item.category)
+            if (!indexHas(discoveredTargetCategoryIndex, categoryKey)) {
+              discoveredTargetCategories.push(categoryKey)
+              indexAdd(discoveredTargetCategoryIndex, categoryKey)
+            }
+          }
+        }
+      }
+    }
+
+    scanIndex += 1
+    processed += 1
+
+    if (processed >= scanChunkSize) break
+    if (processed % scanTimeCheckInterval == 0 && Date:now() - startedAt >= scanTimeBudgetMs) break
+  }
+
+  let finished = scanIndex >= scanTotal
+  updateScanProgress(finished)
+
+  if (!finished) {
+    // CUSTOM_EMOJISはカテゴリ別配列ではないため、カテゴリキャッシュ検索でも全件のカテゴリ名は確認する。
+    // ただし通常起動は21日候補スナップショットから直接開始するため、この処理は総数変更・期限切れ・手動更新時だけになる。
+    Async:timeout(scanDelayMs, scanCustomEmojisChunk)
+  } else {
+    finishInitialization()
+  }
+}
+
+@startTargetCacheRepairScan() {
+  targetCacheSnapshotActive = false
+  emojis = []
+  targetEmojiTexts = []
+  targetEmojiIndex = {}
+  targetEmojiByText = {}
+  discoveredTargetCategories = []
+  discoveredTargetCategoryIndex = {}
+  scanIndex = 0
+  scanTotal = CUSTOM_EMOJIS.len
+  scanLastProgressAt = 0
+  scanMode = "target-repair"
+
+  waitingUi()
+  Async:timeout(initialScanDelayMs, scanCustomEmojisChunk)
+}
+
+@startEmojiScan(forceFullScan) {
+  targetCacheSnapshotActive = false
+  emojis = []
+  targetEmojiTexts = []
+  targetEmojiIndex = {}
+  targetEmojiByText = {}
+  discoveredTargetCategories = []
+  discoveredTargetCategoryIndex = {}
+  scanIndex = 0
+  scanTotal = CUSTOM_EMOJIS.len
+  scanLastProgressAt = 0
+
+  var useCache = false
+  if (!forceFullScan) {
+    useCache = loadTargetCategoryCache()
+  }
+
+  if (useCache) {
+    scanMode = "cached"
+  } else {
+    scanMode = "full"
+    cachedTargetCategories = []
+    cachedTargetCategoryIndex = {}
+    cachedTargetCount = 0
+    categoryCacheSavedAt = 0
+  }
+
+  waitingUi()
+  Async:timeout(initialScanDelayMs, scanCustomEmojisChunk)
+}
+
+@refreshTargetCategories() {
+  // 手動更新では必ず全ジャンルを再検索し、カテゴリ・対象一覧の両キャッシュを作り直す。
+  didAutomaticFullFallback = true
+  startEmojiScan(true)
+}
+
+@startApplication() {
+  initializeSearchWords()
+  loadCollectionState()
+
+  // 最速経路。総数が同じで21日候補キャッシュが有効なら、保存候補を直接読み全件走査せず抽選する。
+  if (loadTargetEmojiCache()) {
+    scanMode = if (targetCacheSnapshotActive) { "target-snapshot" } else { "target-cache" }
+    normalizeTargetEmojis(true)
+    // 復元時にカテゴリを追記できるよう、小さなカテゴリキャッシュも読み込んでおく。
+    loadTargetCategoryCache()
+
+    if (emojis.len == 0) {
+      noEmojiUi()
+    } else {
+      runDraw()
+    }
+  } elif (targetCacheRepairExpectedCount > 0) {
+    // 対象の保存位置だけがずれた可能性がある場合は、名前索引による軽量照合を先に試します。
+    loadTargetCategoryCache()
+    startTargetCacheRepairScan()
+  } else {
+    // 総数変更時は新しいカテゴリの候補も拾うため全検索、それ以外はカテゴリキャッシュを利用できます。
+    startEmojiScan(targetCacheForceFullScan)
+  }
+}
+
+startApplication()

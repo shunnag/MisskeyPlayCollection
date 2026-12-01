@@ -1,0 +1,49 @@
+/// @ 0.18.0
+
+var current = Date:now()
+var cnt = 0
+var istoday = false
+
+loop {
+  // meshi.txt と同じ抽選シードを、判定対象の日付 current から生成する
+  let seed = `{USER_ID}メシヨソイ0114{Date:day(current)}{Date:year(current)}{Date:month(current)}{Date:day(current)}`
+  let random = Math:gen_rng(seed)
+
+  // meshi.txt では 0～14 のうち 0 が「メシをよそえました！」
+  if (random(0, 14) == 0) {
+    if (cnt == 0) {
+      istoday = true
+    } else {
+      break
+    }
+  }
+
+  if (cnt > 1000) break
+  current += 86400000
+  cnt += 1
+}
+
+var result = ""
+if (istoday) {
+  result = `$[tada.speed=0s **今日はなんと飯をよそえそうです！！**]{Str:lf}その次によそえる日は`
+} else {
+  result = `あなたが次に飯をよそえる日は`
+}
+result = `{result}{Str:lf}**$[tada.speed=0s {Date:year(current)}年{Date:month(current)}月{Date:day(current)}日]**{Str:lf}でしょう…`  // メシヨソイの結果文章
+
+Ui:render([
+  Ui:C:container({
+    align: 'center'
+    children: [
+      Ui:C:mfm({ text: result })
+      Ui:C:postFormButton({
+        text: "投稿する"
+        rounded: true
+        primary: true
+        form: {
+          text: `{result}{Str:lf}#メシヨソイ予知{Str:lf}{THIS_URL}`
+        }
+      })
+    ]
+  })
+])

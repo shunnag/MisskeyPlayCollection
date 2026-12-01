@@ -1,0 +1,36 @@
+/// @ 0.13.2
+
+var current = Date:now()
+var cnt = 0
+var istoday = false
+loop {
+  var random = Math:gen_rng(`{USER_ID}{Date:year(current)}{Date:month(current)}{Date:day(current)}メシヨソイ`)
+  if (random(0 14) == 0) {
+    if (cnt == 0) istoday = true
+    else break
+  }
+  if (cnt > 1000) break
+  current+=86400000
+  cnt+=1
+}
+var result = ""
+if (istoday) result = `$[tada.speed=0s **今日はなんと飯をよそえそうです！！**]{Str:lf}その次によそえる日は`
+else result = `あなたが次に飯をよそえる日は`
+result = `{result}{Str:lf}**$[tada.speed=0s {Date:year(current)}年{Date:month(current)}月{Date:day(current)}日]**{Str:lf}でしょう…`  // メシヨソイの結果文章
+
+	Ui:render([
+		Ui:C:container({
+			align: 'center'
+			children: [
+				Ui:C:mfm({ text: result })
+				Ui:C:postFormButton({
+					text: "投稿する"
+					rounded: true
+					primary: true
+					form: {
+						text: `{result}{Str:lf}#メシヨソイ予知{Str:lf}{THIS_URL}`
+					}
+				})
+			]
+		})
+	])

@@ -1,0 +1,361 @@
+/// @ 1.2.1
+
+// にっにう神・レジェンド予知 — AiScript 1.2.1+
+//
+// 元の「にっにうジェネレーター」と同じユーザーID・日付・乱数規則で
+// 各日の結果を再現し、次の「レジェンド」と「にっにう神」の日を表示する。
+//
+// レジェンド：最初の抽選値が960～994（3.5%）、～の数は26～40
+// にっにう神：最初の抽選値が995～999（0.5%）、～の数は41～60
+//
+// 1日分の抽選結果は両方の予知で共有する。
+// 日付ごとの結果と次回日をキャッシュし、同じ日付の乱数計算を繰り返さない。
+
+let PREDICTION_NAME = "にっにう神・レジェンド予知"
+
+let DAY_MS = 86400000
+let MAX_SEARCH_DAYS = 2000
+
+// キャッシュ構造や抽選規則を変えた場合は末尾の版を上げる。
+// 旧版キャッシュの読み込みや移行は行わない。
+let CACHE_KEY = `nillniu_god_legend_yochi:{USER_ID}:ymd:rc4-legacy:rule-v1`
+
+// -----------------------------------------------------------------------------
+// 日付
+// -----------------------------------------------------------------------------
+
+// 日付探索を正午から始め、夏時間の切り替え付近でも日付がずれにくくする。
+@getTodayAnchor() {
+  let year = Date:year()
+  let month = Date:month().to_str().pad_start(2, "0")
+  let day = Date:day().to_str().pad_start(2, "0")
+  let parsed = Date:parse(`{year}-{month}-{day}T12:00:00`)
+
+  if (Core:type(parsed) == "num") {
+    return parsed
+  }
+
+  return Date:now()
+}
+
+@getDayId(at) {
+  return Date:year(at) * 10000 + Date:month(at) * 100 + Date:day(at)
+}
+
+@formatDay(day_id) {
+  let year = Math:floor(day_id / 10000)
+  let month = Math:floor((day_id % 10000) / 100)
+  let day = day_id % 100
+
+  return `{year}年{month}月{day}日`
+}
+
+// -----------------------------------------------------------------------------
+// 元アプリの抽選再現
+// -----------------------------------------------------------------------------
+
+@drawNillniu(at) {
+  // 元アプリと同じシード文字列。
+  let seed = `{USER_ID}{Date:year(at)}{Date:month(at)}{Date:day(at)}`
+
+  // 元アプリはAiScript 0.18.0なので、当時と同じ乱数方式を明示する。
+  let random = Math:gen_rng(seed, {
+    algorithm: "rc4_legacy"
+  })
+
+  // 元のgen_tilde_count()と同じ順番で乱数を消費する。
+  let roll = random(0, 999)
+  let count = if (roll < 400) {
+    random(1, 3)
+  } elif (roll < 700) {
+    random(4, 8)
+  } elif (roll < 850) {
+    random(9, 15)
+  } elif (roll < 960) {
+    random(16, 25)
+  } elif (roll < 995) {
+    random(26, 40)
+  } else {
+    random(41, 60)
+  }
+
+  let rarity = if (roll < 960) {
+    "other"
+  } elif (roll < 995) {
+    "legend"
+  } else {
+    "god"
+  }
+
+  return {
+    rarity: rarity
+    roll: roll
+    count: count
+  }
+}
+
+// -----------------------------------------------------------------------------
+// キャッシュ
+// -----------------------------------------------------------------------------
+
+@loadCache() {
+  let saved = Mk:load(CACHE_KEY)
+
+  if (Core:type(saved) == "obj") {
+    return saved
+  }
+
+  return {}
+}
+
+// 判定済みの日はキャッシュから返し、未判定の日だけ元アプリを再現する。
+@getOrCreateEntry(cache, at) {
+  let day_id = getDayId(at)
+  let day_key = day_id.to_str()
+
+  if (Obj:has(cache, day_key)) {
+    return {
+      day_id: day_id
+      entry: Obj:get(cache, day_key)
+      created: false
+    }
+  }
+
+  let draw = drawNillniu(at)
+  let entry = {
+    rarity: draw.rarity
+    roll: draw.roll
+    count: draw.count
+    next_legend: null
+    next_god: null
+  }
+  Obj:set(cache, day_key, entry)
+
+  return {
+    day_id: day_id
+    entry: entry
+    created: true
+  }
+}
+
+@getNextDay(entry, rarity) {
+  if (rarity == "legend") {
+    return entry.next_legend
+  }
+
+  return entry.next_god
+}
+
+@setNextDay(entry, rarity, day_id) {
+  if (rarity == "legend") {
+    Obj:set(entry, "next_legend", day_id)
+  } else {
+    Obj:set(entry, "next_god", day_id)
+  }
+}
+
+// 探索中に通った全日付から、判明した次回対象日へ直接移動できるようにする。
+@rememberNextDay(cache, path, rarity, result_day_id) {
+  var changed = false
+
+  each let day_id, path {
+    let entry = Obj:get(cache, day_id.to_str())
+
+    if (getNextDay(entry, rarity) != result_day_id) {
+      setNextDay(entry, rarity, result_day_id)
+      changed = true
+    }
+  }
+
+  return changed
+}
+
+// -----------------------------------------------------------------------------
+// 次回レジェンド日・次回神日の同時探索
+// -----------------------------------------------------------------------------
+
+@findNextRarityDays(cache, started_at) {
+  let started = getOrCreateEntry(cache, started_at)
+  var dirty = started.created
+
+  // 既知の逆引きがあれば、探索せず初期値として利用する。
+  var legend_day_id = started.entry.next_legend
+  var god_day_id = started.entry.next_god
+
+  // 未解決の種類だけ、開始日を逆引き登録の対象にする。
+  var legend_path = if (legend_day_id == null) { [started.day_id] } else { [] }
+  var god_path = if (god_day_id == null) { [started.day_id] } else { [] }
+
+  var current = started_at
+  var checked_days = 0
+
+  // 両方が判明するまで、各日付のエントリーを一度だけ読み出す。
+  while ((checked_days < MAX_SEARCH_DAYS) && ((legend_day_id == null) || (god_day_id == null))) {
+    current += DAY_MS
+    checked_days += 1
+
+    let candidate = getOrCreateEntry(cache, current)
+    if (candidate.created) {
+      dirty = true
+    }
+
+    if (legend_day_id == null) {
+      if (candidate.entry.rarity == "legend") {
+        legend_day_id = candidate.day_id
+
+        if (rememberNextDay(cache, legend_path, "legend", legend_day_id)) {
+          dirty = true
+        }
+      } elif (candidate.entry.next_legend != null) {
+        legend_day_id = candidate.entry.next_legend
+
+        if (rememberNextDay(cache, legend_path, "legend", legend_day_id)) {
+          dirty = true
+        }
+      } else {
+        legend_path.push(candidate.day_id)
+      }
+    }
+
+    if (god_day_id == null) {
+      if (candidate.entry.rarity == "god") {
+        god_day_id = candidate.day_id
+
+        if (rememberNextDay(cache, god_path, "god", god_day_id)) {
+          dirty = true
+        }
+      } elif (candidate.entry.next_god != null) {
+        god_day_id = candidate.entry.next_god
+
+        if (rememberNextDay(cache, god_path, "god", god_day_id)) {
+          dirty = true
+        }
+      } else {
+        god_path.push(candidate.day_id)
+      }
+    }
+  }
+
+  return {
+    legend: {
+      found: legend_day_id != null
+      is_today: started.entry.rarity == "legend"
+      result_day_id: legend_day_id
+      result_entry: if (legend_day_id == null) {
+        null
+      } else {
+        Obj:get(cache, legend_day_id.to_str())
+      }
+    }
+    god: {
+      found: god_day_id != null
+      is_today: started.entry.rarity == "god"
+      result_day_id: god_day_id
+      result_entry: if (god_day_id == null) {
+        null
+      } else {
+        Obj:get(cache, god_day_id.to_str())
+      }
+    }
+    dirty: dirty
+  }
+}
+
+// -----------------------------------------------------------------------------
+// 表示
+// -----------------------------------------------------------------------------
+
+@formatLegendDetail(entry) {
+  return `$[rainbow $[shake **🔴 レジェンド**]]{Str:lf}～×{entry.count} / 伸び×{entry.count * 2}`
+}
+
+@formatGodDetail(entry) {
+  return `$[rainbow $[twitch $[x2 **🌈 にっにう神**]]]{Str:lf}～×{entry.count} / 伸び×{entry.count * 2}`
+}
+
+@buildLegendSection(prediction) {
+  if (!prediction.found) {
+    return `申し訳ありません。{MAX_SEARCH_DAYS}日先までに「レジェンド」となる日を判定できませんでした。`
+  }
+
+  let heading = if (prediction.is_today) {
+    `$[tada.speed=0s **今日はなんと「レジェンド」になれそうです！！**]{Str:lf}その次に「レジェンド」になれる日は`
+  } else {
+    `あなたが次に「レジェンド」になれる日は`
+  }
+
+  return [
+    heading
+    `**$[tada.speed=0s {formatDay(prediction.result_day_id)}]**`
+    "でしょう…"
+    ""
+    formatLegendDetail(prediction.result_entry)
+  ].join(Str:lf)
+}
+
+@buildGodSection(prediction) {
+  if (!prediction.found) {
+    return `申し訳ありません。{MAX_SEARCH_DAYS}日先までに「にっにう神」となる日を判定できませんでした。`
+  }
+
+  let heading = if (prediction.is_today) {
+    `$[tada.speed=0s **今日はなんと「にっにう神」となりそうです！！**]{Str:lf}その次に「にっにう神」となる日は`
+  } else {
+    `あなたが次に「にっにう神」となる日は`
+  }
+
+  return [
+    heading
+    `**$[tada.speed=0s {formatDay(prediction.result_day_id)}]**`
+    "でしょう…"
+    ""
+    formatGodDetail(prediction.result_entry)
+  ].join(Str:lf)
+}
+
+@buildResult(predictions) {
+  let title = `$[tada.speed=0s $[rainbow **{PREDICTION_NAME}**]]`
+
+  return [
+    title
+    ""
+    buildLegendSection(predictions.legend)
+    ""
+    "──────────"
+    ""
+    buildGodSection(predictions.god)
+  ].join(Str:lf)
+}
+
+@renderResult(result) {
+  Ui:render([
+    Ui:C:container({
+      align: "center"
+      children: [
+        Ui:C:mfm({ text: result })
+        Ui:C:postFormButton({
+          text: "投稿する"
+          rounded: true
+          primary: true
+          form: {
+            text: `{result}{Str:lf}#にっにう神予知 #にっにうレジェンド予知{Str:lf}{THIS_URL}`
+          }
+        })
+      ]
+    })
+  ])
+}
+
+@main() {
+  let cache = loadCache()
+  let predictions = findNextRarityDays(cache, getTodayAnchor())
+
+  // 完全なキャッシュヒット時は書き込みもしない。
+  if (predictions.dirty) {
+    Mk:save(CACHE_KEY, cache)
+  }
+
+  renderResult(buildResult(predictions))
+}
+
+main()

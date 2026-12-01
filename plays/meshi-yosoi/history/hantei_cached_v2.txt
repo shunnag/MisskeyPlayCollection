@@ -1,0 +1,192 @@
+/// @ 0.18.0
+
+// 日付単位のメモ化キャッシュ。
+//
+// 保存形式:
+// [
+//   計算ハッシュ,
+//   {
+//     "YYYYMMDD": [抽選値, その日より後で最初によそえる日(YYYYMMDD または null)]
+//   },
+//   登録順の日付ID配列
+// ]
+//
+// 同じ日付の乱数は一度だけ生成する。
+// さらに「次によそえる日」も各日付へ逆引き保存するため、
+// 探索済みの区間は日付を1日ずつ走査せずに結果へ直接ジャンプできる。
+
+let CACHE_KEY = "meshi_yosoi_hantei_date_cache_v2"
+let CACHE_VERSION = "meshi-yosoi-0114-v1"
+let DAY_MS = 86400000
+let MAX_SEARCH_DAYS = 1000
+let MAX_CACHE_ENTRIES = 4096
+let calc_hash = `{USER_ID}:{CACHE_VERSION}`
+
+@getDayId(at) {
+  return (Date:year(at) * 10000) + (Date:month(at) * 100) + Date:day(at)
+}
+
+@getDayKey(day_id) {
+  return `{day_id}`
+}
+
+@getDayText(day_id) {
+  let year = Math:floor(day_id / 10000)
+  let month = Math:floor((day_id % 10000) / 100)
+  let day = day_id % 100
+  return `{year}年{month}月{day}日`
+}
+
+@draw(at) {
+  // meshi.txt と同一のシードと抽選範囲。
+  let seed = `{USER_ID}メシヨソイ0114{Date:day(at)}{Date:year(at)}{Date:month(at)}{Date:day(at)}`
+  let random = Math:gen_rng(seed)
+  return random(0, 14)
+}
+
+// [抽選値, 次によそえる日] を返す。
+// 未判定の日だけ抽選し、キャッシュへ追加する。
+@getOrDraw(entries, order, at) {
+  let day_id = getDayId(at)
+  let day_key = getDayKey(day_id)
+
+  if (Obj:has(entries, day_key)) {
+    return [Obj:get(entries, day_key), false]
+  }
+
+  let entry = [draw(at), null]
+  Obj:set(entries, day_key, entry)
+  order.push(day_id)
+  return [entry, true]
+}
+
+// 古い日付を捨てる際は、Obj:remove がない AiScript 0.18.0 でも
+// 動作するよう、残す範囲だけでオブジェクトを作り直す。
+@trimCache(entries, order) {
+  if (order.len <= MAX_CACHE_ENTRIES) {
+    return [entries, order, false]
+  }
+
+  let kept_order = order.slice(order.len - MAX_CACHE_ENTRIES, order.len)
+  let kept_entries = {}
+
+  each let day_id, kept_order {
+    let day_key = getDayKey(day_id)
+    if (Obj:has(entries, day_key)) {
+      Obj:set(kept_entries, day_key, Obj:get(entries, day_key))
+    }
+  }
+
+  return [kept_entries, kept_order, true]
+}
+
+// キャッシュを読み出す。形式または計算ハッシュが異なる場合は初期化する。
+var entries = {}
+var order = []
+let saved = Mk:load(CACHE_KEY)
+
+if (saved != null) {
+  if (saved[0] == calc_hash) {
+    if (saved[1] != null) entries = saved[1]
+    if (saved[2] != null) order = saved[2]
+  }
+}
+
+let started_at = Date:now()
+let started_day_id = getDayId(started_at)
+let started = getOrDraw(entries, order, started_at)
+let started_entry = started[0]
+
+var cache_dirty = started[1]
+let istoday = started_entry[0] == 0
+var result_day_id = null
+var found = false
+
+// 既に開始日の「次によそえる日」が分かっていれば即時終了。
+if (started_entry[1] != null) {
+  result_day_id = started_entry[1]
+  found = true
+} else {
+  // 結果が確定したら、この配列に含まれる全日付へ
+  // 同じ「次によそえる日」を逆引き保存する。
+  let path = [started_day_id]
+  var current = started_at + DAY_MS
+  var cnt = 0
+
+  loop {
+    if (cnt > MAX_SEARCH_DAYS) break
+
+    let current_day_id = getDayId(current)
+    let cached_or_drawn = getOrDraw(entries, order, current)
+    let entry = cached_or_drawn[0]
+    if (cached_or_drawn[1]) cache_dirty = true
+
+    if (entry[0] == 0) {
+      // current 自身が、開始日より後で最初によそえる日。
+      result_day_id = current_day_id
+      found = true
+      break
+    }
+
+    if (entry[1] != null) {
+      // current はよそえないが、その先の成功日は既に判明済み。
+      result_day_id = entry[1]
+      found = true
+      break
+    }
+
+    path.push(current_day_id)
+    current += DAY_MS
+    cnt += 1
+  }
+
+  if (found) {
+    // 開始日から成功日の直前まで、次の成功日をまとめて記録する。
+    each let day_id, path {
+      let day_key = getDayKey(day_id)
+      let entry = Obj:get(entries, day_key)
+      Obj:set(entries, day_key, [entry[0], result_day_id])
+    }
+    cache_dirty = true
+  }
+}
+
+// キャッシュ肥大化を防ぎつつ、十分な探索履歴を残す。
+let trimmed = trimCache(entries, order)
+entries = trimmed[0]
+order = trimmed[1]
+if (trimmed[2]) cache_dirty = true
+
+// 新しい抽選または逆引き情報が増えたときだけ永続化する。
+if (cache_dirty) {
+  Mk:save(CACHE_KEY, [calc_hash, entries, order])
+}
+
+var result = ""
+if (found) {
+  if (istoday) {
+    result = `$[tada.speed=0s **今日はなんと飯をよそえそうです！！**]{Str:lf}その次によそえる日は`
+  } else {
+    result = `あなたが次に飯をよそえる日は`
+  }
+  result = `{result}{Str:lf}**$[tada.speed=0s {getDayText(result_day_id)}]**{Str:lf}でしょう…`
+} else {
+  result = `申し訳ありません。{MAX_SEARCH_DAYS}日先までに、飯をよそえる日を判定できませんでした。`
+}
+
+Ui:render([
+  Ui:C:container({
+    align: 'center'
+    children: [
+      Ui:C:mfm({ text: result })
+      Ui:C:postFormButton({
+        text: "投稿する"
+        rounded: true
+        primary: true
+        form: {
+          text: `{result}{Str:lf}#メシヨソイ予知{Str:lf}{THIS_URL}`
+        }
+      })
+    ]
+  })
+])

@@ -1,0 +1,389 @@
+/// @ 1.2.1
+
+// 与謝野晶子SLOT予知 — AiScript 1.2.1+
+//
+// 元の「与謝野晶子SLOT」と同じ乱数消費順で各日を再現し、
+// 最終表示で3つの絵柄が揃う次の日を表示する。
+//
+// 「揃う」には次の両方を含む。
+// ・最初の3回の抽選で3つ一致
+// ・最初は2つ一致し、その後の1/10再抽選で3つ一致
+//
+// 日付ごとの結果と、その日より後の次回一致日を保存するため、
+// 一度判定した同じ日付は再計算しない。
+
+let PREDICTION_NAME = "与謝野晶子SLOT予知"
+
+let DAY_MS = 86400000
+let MAX_SEARCH_DAYS = 1000
+
+// 元ゲームの抽選規則を変更した場合は末尾の版を上げる。
+// 元ゲームと同じくMath:gen_rngのalgorithmは指定しないため、
+// AiScriptの実行バージョンもキャッシュキーへ含める。
+let CACHE_KEY = `yosano_slot_yochi:{USER_ID}:{Core:v}:slot-rule-v1`
+
+let GOD_AKIKO = ":yosano_akiko_is_always_watching_you:"
+
+let ALL_AKIKOS = [
+  ":yosano_akiko_is_always_watching_you:"      // 0
+  ":blobyosanoakiko:"                          // 1
+  ":blobyosanoakiko_crazy:"                    // 2
+  ":blobyosanoakiko_cry:"                      // 3
+  ":blobyosanoakiko_glitch:"                   // 4
+  ":blobyosanoakiko_rainbow:"                  // 5
+  ":blobyosanoakiko_sad:"                      // 6
+  ":blobyosanoakiko_sleep:"                    // 7
+  ":blobyosanoakiko_smile:"                    // 8
+  ":blobyosanoakiko_aww:"                      // 9
+  ":blobyosanoakiko_persevere:"                // 10
+  ":blobyosanoakiko_open_eye_crying_laughing:" // 11
+  ":blobyosanoakikocat:"                       // 12
+  ":blobyosanoakikocat_frustration:"           // 13
+  ":yosano_party:"                             // 14
+  ":yosano_akiko_gold:"                        // 15
+  ":yosano_akiko_silver:"                      // 16
+  ":yosano_akiko_bronze:"                      // 17
+  ":youseino_akiko:"                           // 18
+  ":petthex_blobyosanoakiko:"                  // 19
+  ":petthex_yosano_akiko:"                     // 20
+  ":blobyosanoakiko_melt:"                     // 21
+  ":blobyosanoakiko_police:"                   // 22
+  ":blobyosanoakiko_peek:"                     // 23
+  ":blobyosanoakiko_woozy:"                    // 24
+  ":blobyosanoakiko_woozy_angry:"              // 25
+  ":blobyosanoakiko_neon:"                     // 26
+  ":blobyosanoakikocat_blue:"                  // 27
+  ":blobyosanoakikocat_orange:"                // 28
+  ":blobyosanoakikocat_green:"                 // 29
+  ":blobyosanoakiko_kowaii:"                   // 30
+  ":fast_party_yosano:"                        // 31
+  ":blobyosanoakiko_ota:"                      // 32
+  ":blobyosanoakiko_rainbow2:"                 // 33
+  ":blobyosanoakiko_comfy:"                    // 34
+  ":yosanoakiko_neon:"                         // 35
+  ":yosanoakiko_neon2:"                        // 36
+  ":blobyosanoakikocat_black:"                 // 37
+]
+
+// -----------------------------------------------------------------------------
+// 日付
+// -----------------------------------------------------------------------------
+
+// 日付探索を正午から始め、夏時間の切り替え付近でも日付がずれにくくする。
+@getTodayAnchor() {
+  let year = Date:year()
+  let month = Date:month().to_str().pad_start(2, "0")
+  let day = Date:day().to_str().pad_start(2, "0")
+  let parsed = Date:parse(`{year}-{month}-{day}T12:00:00`)
+
+  if (Core:type(parsed) == "num") {
+    return parsed
+  }
+
+  return Date:now()
+}
+
+@getDayId(at) {
+  return Date:year(at) * 10000 + Date:month(at) * 100 + Date:day(at)
+}
+
+@formatDay(day_id) {
+  let year = Math:floor(day_id / 10000)
+  let month = Math:floor((day_id % 10000) / 100)
+  let day = day_id % 100
+
+  return `{year}年{month}月{day}日`
+}
+
+// -----------------------------------------------------------------------------
+// 元ゲームの抽選再現
+// -----------------------------------------------------------------------------
+
+@spinSlot(at) {
+  // 元ゲームと同じシード。
+  let random = Math:gen_rng(`{USER_ID}{Date:year(at)}{Date:month(at)}{Date:day(at)}`)
+
+  // 38種すべてへ0～1000の値を割り当てる。
+  // 元ゲームは値を文字列化してStr:ltで並べるため、ここも同じにする。
+  var ranked = []
+  each let emoji, ALL_AKIKOS {
+    ranked.push([emoji, `{random(0, 1000)}`])
+  }
+
+  // 通常は上位10種、1月1～15日だけ正月ボーナスで上位5種。
+  var pool_size = 10
+  if ((Date:month(at) == 1) && (Date:day(at) >= 1) && (Date:day(at) <= 15)) {
+    pool_size = 5
+  }
+
+  ranked = ranked.sort(@(a, b) {
+    Str:lt(a[1], b[1])
+  })
+
+  let pool = ranked.slice(0, pool_size).map(@(item) {
+    item[0]
+  })
+
+  // 元ゲームと同じ順番で左・中央・右を抽選する。
+  let nL = random(0, pool.len - 1)
+  let nC = random(0, pool.len - 1)
+  let nR = random(0, pool.len - 1)
+
+  var akikoL = pool[nL]
+  var akikoC = pool[nC]
+  var akikoR = pool[nR]
+
+  var success = false
+  var matched_emoji = null
+  var match_type = null
+
+  // 最初から3つ一致。
+  if ((akikoL == akikoC) && (akikoC == akikoR)) {
+    success = true
+    matched_emoji = akikoL
+
+    if (akikoL == GOD_AKIKO) {
+      match_type = "god"
+    } else {
+      match_type = "direct"
+    }
+
+  // 2つ一致した場合だけ、元ゲームと同じ1/10再抽選を行う。
+  } elif ((akikoL == akikoC) || (akikoC == akikoR) || (akikoR == akikoL)) {
+    if (random(0, 9) == 0) {
+      if (akikoL == akikoC) {
+        akikoR = akikoL
+      } elif (akikoC == akikoR) {
+        akikoL = akikoC
+      } else {
+        akikoC = akikoR
+      }
+
+      success = true
+      matched_emoji = akikoL
+      match_type = "reroll"
+    }
+  }
+
+  return {
+    success: success
+    emoji: matched_emoji
+    match_type: match_type
+  }
+}
+
+// -----------------------------------------------------------------------------
+// キャッシュ
+// -----------------------------------------------------------------------------
+
+@loadCache() {
+  let saved = Mk:load(CACHE_KEY)
+
+  if (Core:type(saved) == "obj") {
+    return saved
+  }
+
+  return {}
+}
+
+// 判定済みの日はキャッシュから返し、未判定の日だけ元ゲームを再現する。
+@getOrCreateEntry(cache, at) {
+  let day_id = getDayId(at)
+  let day_key = day_id.to_str()
+
+  if (Obj:has(cache, day_key)) {
+    return {
+      day_id: day_id
+      entry: Obj:get(cache, day_key)
+      created: false
+    }
+  }
+
+  let spin = spinSlot(at)
+  let entry = {
+    success: spin.success
+    emoji: spin.emoji
+    match_type: spin.match_type
+    next_match: null
+  }
+  Obj:set(cache, day_key, entry)
+
+  return {
+    day_id: day_id
+    entry: entry
+    created: true
+  }
+}
+
+// 探索中に通った全日付から、判明した次回一致日へ直接移動できるようにする。
+@rememberNextMatch(cache, path, matched_day_id) {
+  var changed = false
+
+  each let day_id, path {
+    let entry = Obj:get(cache, day_id.to_str())
+
+    if (entry.next_match != matched_day_id) {
+      Obj:set(entry, "next_match", matched_day_id)
+      changed = true
+    }
+  }
+
+  return changed
+}
+
+// -----------------------------------------------------------------------------
+// 次回一致日の探索
+// -----------------------------------------------------------------------------
+
+@findNextMatch(cache, started_at) {
+  let started = getOrCreateEntry(cache, started_at)
+  var dirty = started.created
+
+  // 開始日の次回一致日が既知なら、日付探索をせず返す。
+  if (started.entry.next_match != null) {
+    let result_entry = Obj:get(cache, started.entry.next_match.to_str())
+
+    return {
+      found: true
+      is_today: started.entry.success
+      result_day_id: started.entry.next_match
+      result_entry: result_entry
+      dirty: dirty
+    }
+  }
+
+  let path = [started.day_id]
+  var current = started_at
+  var checked_days = 0
+
+  while checked_days < MAX_SEARCH_DAYS {
+    current += DAY_MS
+    checked_days += 1
+
+    let candidate = getOrCreateEntry(cache, current)
+    if (candidate.created) {
+      dirty = true
+    }
+
+    // この日が一致日なら、通過した全日付に逆引きを保存する。
+    if (candidate.entry.success) {
+      if (rememberNextMatch(cache, path, candidate.day_id)) {
+        dirty = true
+      }
+
+      return {
+        found: true
+        is_today: started.entry.success
+        result_day_id: candidate.day_id
+        result_entry: candidate.entry
+        dirty: dirty
+      }
+    }
+
+    // この日より後の一致日が既知なら、探索済み区間を飛び越える。
+    if (candidate.entry.next_match != null) {
+      if (rememberNextMatch(cache, path, candidate.entry.next_match)) {
+        dirty = true
+      }
+
+      let result_entry = Obj:get(cache, candidate.entry.next_match.to_str())
+
+      return {
+        found: true
+        is_today: started.entry.success
+        result_day_id: candidate.entry.next_match
+        result_entry: result_entry
+        dirty: dirty
+      }
+    }
+
+    path.push(candidate.day_id)
+  }
+
+  return {
+    found: false
+    is_today: started.entry.success
+    result_day_id: null
+    result_entry: null
+    dirty: dirty
+  }
+}
+
+// -----------------------------------------------------------------------------
+// 表示
+// -----------------------------------------------------------------------------
+
+@formatMatchType(match_type) {
+  if (match_type == "god") {
+    return ":god: GOD（最初から3つ一致）"
+  }
+
+  if (match_type == "reroll") {
+    return ":superplay: 2つ一致から再抽選で3つ一致"
+  }
+
+  return ":tyouatarikita: 最初から3つ一致"
+}
+
+@formatMatchedSymbols(entry) {
+  let symbols = `$[tada {entry.emoji}]:blank:$[tada {entry.emoji}]:blank:$[tada {entry.emoji}]`
+  return `{symbols}{Str:lf}{formatMatchType(entry.match_type)}`
+}
+
+@buildResult(prediction) {
+  let title = `$[tada.speed=0s 🎰 $[rainbow $[fg.color=ff0 {PREDICTION_NAME}]] 🎰]`
+
+  if (!prediction.found) {
+    return `{title}{Str:lf}{Str:lf}申し訳ありません。{MAX_SEARCH_DAYS}日先までに、絵柄が揃う日を判定できませんでした。`
+  }
+
+  let heading = if (prediction.is_today) {
+    `$[tada.speed=0s **今日はなんと絵柄が揃いそうです！！**]{Str:lf}その次に絵柄が揃う日は`
+  } else {
+    `あなたの次に絵柄が揃う日は`
+  }
+
+  return [
+    title
+    ""
+    heading
+    `**$[tada.speed=0s {formatDay(prediction.result_day_id)}]**`
+    `でしょう…`
+    ""
+    `【揃う絵柄】`
+    formatMatchedSymbols(prediction.result_entry)
+  ].join(Str:lf)
+}
+
+@renderResult(result) {
+  Ui:render([
+    Ui:C:container({
+      align: "center"
+      children: [
+        Ui:C:mfm({ text: result })
+        Ui:C:postFormButton({
+          text: "投稿する"
+          rounded: true
+          primary: true
+          form: {
+            text: `{result}{Str:lf}#{PREDICTION_NAME}{Str:lf}{THIS_URL}`
+          }
+        })
+      ]
+    })
+  ])
+}
+
+@main() {
+  let cache = loadCache()
+  let prediction = findNextMatch(cache, getTodayAnchor())
+
+  // 完全なキャッシュヒット時は書き込みもしない。
+  if (prediction.dirty) {
+    Mk:save(CACHE_KEY, cache)
+  }
+
+  renderResult(buildResult(prediction))
+}
+
+main()

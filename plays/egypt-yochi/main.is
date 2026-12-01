@@ -1,0 +1,238 @@
+/// @ 1.2.1
+
+// エジプト行き予知 — AiScript 1.2.1+
+//
+// 元の「生活リズム」Playと同じ抽選を再現し、
+// エジプト演出が次に選ばれる日を表示する。
+//
+// 元Playの選択肢は100件で、エジプト演出は最後の1件（index 99）。
+// 日付ごとの判定結果と、その日より後の次回エジプト日をキャッシュする。
+
+let SOURCE_PLAY_ID = "agejceo4o8mr0gfo"
+let CHOICE_COUNT = 100
+let EGYPT_INDEX = 99
+
+let DAY_MS = 86400000
+let MAX_SEARCH_DAYS = 1000
+
+let EGYPT_MFM = "$[tada.speed=0s $[tada.speed=0s :paripyramid::seikatu_rhythm_midareru_egypt::paripyramid:]]"
+let CACHE_KEY = `egypt_hantei:{SOURCE_PLAY_ID}:{USER_ID}:{Core:v}:v1`
+
+// -----------------------------------------------------------------------------
+// 日付
+// -----------------------------------------------------------------------------
+
+// 夏時間の切り替え付近でも日付が重複しにくいよう、今日の正午を基準にする。
+@getTodayAnchor() {
+  let year = Date:year()
+  let month = Date:month().to_str().pad_start(2, "0")
+  let day = Date:day().to_str().pad_start(2, "0")
+  let parsed = Date:parse(`{year}-{month}-{day}T12:00:00`)
+
+  if (Core:type(parsed) == "num") {
+    return parsed
+  }
+
+  return Date:now()
+}
+
+@getDayId(at) {
+  return Date:year(at) * 10000 + Date:month(at) * 100 + Date:day(at)
+}
+
+@formatDay(day_id) {
+  let year = Math:floor(day_id / 10000)
+  let month = Math:floor((day_id % 10000) / 100)
+  let day = day_id % 100
+
+  return `{year}年{month}月{day}日`
+}
+
+// -----------------------------------------------------------------------------
+// 抽選
+// -----------------------------------------------------------------------------
+
+@canGoToEgypt(at) {
+  // 元Playの THIS_ID を SOURCE_PLAY_ID に置き換えた以外は同じシード。
+  let seed = `{SOURCE_PLAY_ID}{USER_ID}{Date:year(at)}{Date:month(at)}{Date:day(at)}`
+  let random = Math:gen_rng(seed)
+
+  return random(0, CHOICE_COUNT - 1) == EGYPT_INDEX
+}
+
+// -----------------------------------------------------------------------------
+// キャッシュ
+// -----------------------------------------------------------------------------
+
+@loadCache() {
+  let saved = Mk:load(CACHE_KEY)
+
+  if (Core:type(saved) == "obj") {
+    return saved
+  }
+
+  return {}
+}
+
+// 判定済みの日は読み出し、未判定の日だけ抽選する。
+@getOrCreateEntry(cache, at) {
+  let day_id = getDayId(at)
+  let day_key = day_id.to_str()
+
+  if (Obj:has(cache, day_key)) {
+    return {
+      day_id: day_id
+      entry: Obj:get(cache, day_key)
+      created: false
+    }
+  }
+
+  let entry = {
+    success: canGoToEgypt(at)
+    next_egypt: null
+  }
+  Obj:set(cache, day_key, entry)
+
+  return {
+    day_id: day_id
+    entry: entry
+    created: true
+  }
+}
+
+// 探索中に通った日から、判明した次回エジプト日へ直接移動できるようにする。
+@rememberNextEgypt(cache, path, egypt_day_id) {
+  var changed = false
+
+  each let day_id, path {
+    let entry = Obj:get(cache, day_id.to_str())
+
+    if (entry.next_egypt != egypt_day_id) {
+      Obj:set(entry, "next_egypt", egypt_day_id)
+      changed = true
+    }
+  }
+
+  return changed
+}
+
+// -----------------------------------------------------------------------------
+// 判定
+// -----------------------------------------------------------------------------
+
+@findNextEgypt(cache, started_at) {
+  let started = getOrCreateEntry(cache, started_at)
+  var dirty = started.created
+
+  // 開始日の次回エジプト日が既知なら、探索せず返す。
+  if (started.entry.next_egypt != null) {
+    return {
+      found: true
+      is_today: started.entry.success
+      result_day_id: started.entry.next_egypt
+      dirty: dirty
+    }
+  }
+
+  let path = [started.day_id]
+  var current = started_at
+  var checked_days = 0
+
+  while checked_days < MAX_SEARCH_DAYS {
+    current += DAY_MS
+    checked_days += 1
+
+    let candidate = getOrCreateEntry(cache, current)
+    if (candidate.created) {
+      dirty = true
+    }
+
+    // この日がエジプト日なら、通過した全日付に逆引きを保存する。
+    if (candidate.entry.success) {
+      if (rememberNextEgypt(cache, path, candidate.day_id)) {
+        dirty = true
+      }
+
+      return {
+        found: true
+        is_today: started.entry.success
+        result_day_id: candidate.day_id
+        dirty: dirty
+      }
+    }
+
+    // この日以降のエジプト日が既知なら、探索済み区間を飛び越える。
+    if (candidate.entry.next_egypt != null) {
+      if (rememberNextEgypt(cache, path, candidate.entry.next_egypt)) {
+        dirty = true
+      }
+
+      return {
+        found: true
+        is_today: started.entry.success
+        result_day_id: candidate.entry.next_egypt
+        dirty: dirty
+      }
+    }
+
+    path.push(candidate.day_id)
+  }
+
+  return {
+    found: false
+    is_today: started.entry.success
+    result_day_id: null
+    dirty: dirty
+  }
+}
+
+// -----------------------------------------------------------------------------
+// 表示
+// -----------------------------------------------------------------------------
+
+@buildResult(prediction) {
+  if (!prediction.found) {
+    return `申し訳ありません。{MAX_SEARCH_DAYS}日先までに、エジプトに行ける日を判定できませんでした。`
+  }
+
+  let heading = if (prediction.is_today) {
+    `{EGYPT_MFM}{Str:lf}$[tada.speed=0s **今日はなんとエジプトに行けそうです！！**]{Str:lf}その次にエジプトに行ける日は`
+  } else {
+    `あなたが次にエジプトに行ける日は`
+  }
+
+  return `{heading}{Str:lf}**$[tada.speed=0s {formatDay(prediction.result_day_id)}]**{Str:lf}でしょう…`
+}
+
+@renderResult(result) {
+  Ui:render([
+    Ui:C:container({
+      align: "center"
+      children: [
+        Ui:C:mfm({ text: result })
+        Ui:C:postFormButton({
+          text: "投稿する"
+          rounded: true
+          primary: true
+          form: {
+            text: `{result}{Str:lf}#エジプト行き予知{Str:lf}{THIS_URL}`
+          }
+        })
+      ]
+    })
+  ])
+}
+
+@main() {
+  let cache = loadCache()
+  let prediction = findNextEgypt(cache, getTodayAnchor())
+
+  // 完全なキャッシュヒット時は書き込みもしない。
+  if (prediction.dirty) {
+    Mk:save(CACHE_KEY, cache)
+  }
+
+  renderResult(buildResult(prediction))
+}
+
+main()
