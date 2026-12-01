@@ -1,4 +1,4 @@
-// 古いiPhoneで原作のPlayを開き、Safariの共有シートから実行する。
+// 原作を遊んだSafariで原作のPlayを開き、Safariの共有シートから実行する。
 const originalPlay = '9p3itbedgcal048f';
 if (location.origin !== 'https://misskey.io' ||
     location.pathname.replace(/\/$/, '') !== '/play/' + originalPlay) {

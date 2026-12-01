@@ -6,5 +6,5 @@
 
 ## にゃんぷっぷーとあそぼう！
 
-- プレイヤー向けのSafari用ショートカットは、原作の育成データをフォークへコピーします。別のiPhoneへ移すときは、旧端末で書き出したファイルを新端末で選びます。[iPhoneの手順とスクリプト](../plays/nyanpuppu/safari-shortcuts.md)
+- iPhoneのSafariで原作を遊んでいた方は、フォーク版の共有メニューからショートカットを実行すると、同じiPhoneに残っている育成データをコピーできます。[iPhoneの手順とスクリプト](../plays/nyanpuppu/safari-shortcuts.md)
 - 管理者向けの `python3 plays/nyanpuppu/scripts/backup-page.py` は、原作のデータPageを取得し、保存したJSONファイルのパスを表示します。[データPageのバックアップ手順](../plays/nyanpuppu/maintenance.md#データpageのバックアップと移行)
