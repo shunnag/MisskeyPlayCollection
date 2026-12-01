@@ -159,6 +159,57 @@ test('Safariの復元処理は空のフォークだけにコピーし、既存�
   assert.match(app.text('money'), /42 NP/);
 });
 
+test('別のiPhoneの空のフォークに原作のファイルを読み込める', async t => {
+  const exporter = readFileSync(new URL('../scripts/export-safari-save.js', import.meta.url), 'utf8');
+  const importer = readFileSync(new URL('../scripts/restore-safari-save.js', import.meta.url), 'utf8');
+  const originalId = '9p3itbedgcal048f';
+  const forkId = 'au7fq2u07vby0dj6';
+  const originalKey = 'aiscript:flash:' + originalId + ':parameter';
+  const forkPrefix = 'aiscript:flash:' + forkId + ':';
+  const raw = JSON.stringify(returningPet(startTime, { name: 'ミケ🐾', np: 42, flower: 6 }).parameter);
+  let file;
+  const from = {
+    location: new URL('https://misskey.io/play/' + originalId),
+    localStorage: { getItem(key) { assert.equal(key, originalKey); return raw; } },
+    completion: value => { file = value; },
+  };
+  assert.throws(() => runInNewContext(exporter, { ...from, location: new URL('https://example.org/') }));
+  runInNewContext(exporter, from);
+  assert.equal(JSON.parse(file).parameter, raw);
+
+  const destination = new Map();
+  const storage = {
+    getItem: key => destination.get(key) ?? null,
+    setItem: (key, value) => destination.set(key, value),
+  };
+  function importFile(text) {
+    // ショートカットがファイルをBase64にし、アクションの変数として挿入する。
+    const encoded = Buffer.from(text, 'utf8').toString('base64');
+    const action = importer.replace('`この端末`', '`' + encoded + '`');
+    let result;
+    runInNewContext(action, { location: new URL('https://misskey.io/play/' + forkId),
+      localStorage: storage, atob, TextDecoder, completion: value => { result = value; } });
+    return result;
+  }
+  for (const bad of ['invalid', '{}', JSON.stringify({ sourcePlay: forkId, parameter: raw })]) {
+    importFile(bad);
+    assert.equal(destination.size, 0);
+  }
+  destination.set(forkPrefix + 'parameter', 'existing');
+  assert.match(importFile(file), /中止/);
+  assert.equal(destination.get(forkPrefix + 'parameter'), 'existing');
+  destination.clear();
+  assert.match(importFile(file), /コピーしました/);
+  assert.equal(destination.get(forkPrefix + 'parameter'), raw);
+  const app = await launch(t, { stored: {
+    parameter: JSON.parse(destination.get(forkPrefix + 'parameter')),
+    tutorial: JSON.parse(destination.get(forkPrefix + 'tutorial')),
+  } });
+  assert.match(app.text('name'), /ミケ🐾/);
+  assert.match(app.text('money'), /42 NP/);
+  assert.equal(app.stored.parameter.flower, 6);
+});
+
 test('新規育成、3つのお世話、改名、共有、手紙、追従', async t => {
   const app = await launch(t);
   assert.equal(utils.getLangVersion(source), '1.2.1');

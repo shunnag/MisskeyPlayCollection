@@ -1,4 +1,7 @@
 // iPhoneのショートカット「WebページでJavaScriptを実行」用。
+// 別のiPhoneから移す場合、この端末 の4文字を「Base64エンコード」の結果に置き換える。
+const backupFile = `この端末`;
+
 function restoreNyanpuppu() {
   if (location.origin !== 'https://misskey.io' ||
       location.pathname.replace(/\/$/, '') !== '/play/au7fq2u07vby0dj6') {
@@ -7,7 +10,17 @@ function restoreNyanpuppu() {
 
   const original = 'aiscript:flash:9p3itbedgcal048f:parameter';
   const destination = 'aiscript:flash:au7fq2u07vby0dj6:';
-  const raw = localStorage.getItem(original);
+  let raw;
+  if (backupFile === 'この端末') {
+    raw = localStorage.getItem(original);
+  } else {
+    const bytes = Uint8Array.from(atob(backupFile), c => c.charCodeAt(0));
+    const backup = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+    if (backup?.sourcePlay !== '9p3itbedgcal048f' || typeof backup.parameter !== 'string') {
+      return '原作から書き出したファイルを選んでください。';
+    }
+    raw = backup.parameter;
+  }
   if (raw === null || raw === 'null') {
     return 'このSafariには原作のセーブが見つかりません。';
   }
