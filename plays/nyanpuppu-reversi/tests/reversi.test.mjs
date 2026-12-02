@@ -205,9 +205,12 @@ test('終局ノートに勝敗・今回の成績・盤面がそろい、最高�
     assert(note.includes(`⚫ 黒 ${cells.filter(x => x === 1).length}　⚪ 白 ${cells.filter(x => x === -1).length}`));
     const corners = [0, 7, 56, 63].filter(i => cells[i] === human).length;
     assert(note.includes(`${Math.abs(score)}枚差　｜　${60 - empties(cells)}手で終局　｜　自分の角 ${corners}/4`));
-    const rows = note.split('\n').filter(s => /^(?:⚪|⚫|🟩){8}$/u.test(s));
+    const boardBlock = note.match(/^\$\[bg\.color=508D6C ([⚪⚫🟩 \n]+)\]\n#にゃんぷっぷリバーシ/mu);
+    assert(boardBlock, '盤面だけを緑の背景で囲む');
+    const rows = boardBlock[1].split('\n').map(row => row.split(' '));
     assert.equal(rows.length, 8);
-    assert.deepEqual([...rows.join('')].map(v => v === '⚫' ? 1 : v === '⚪' ? -1 : 0), cells);
+    assert(rows.every(row => row.length === 8));
+    assert.deepEqual(rows.flat(), cells.map(v => v === 1 ? '⚫' : v === -1 ? '⚪' : '🟩'));
     assert(note.startsWith(h.state('levels')[level].face + ' にゃんぷっぷ〜リバーシ'));
     assert(note.endsWith('#にゃんぷっぷリバーシ\n' + playUrl));
     const banner = h.screen().value[2];

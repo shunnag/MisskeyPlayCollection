@@ -608,11 +608,11 @@ var revision = 0
   else { `:blobcat_otyanome:　{levels[level].name}がお茶をどうぞ。「いい勝負だったね」` }
   let rows = []
   for let row, 8 {
-    rows.push(pos.cells.slice(row * 8, row * 8 + 8).map(stoneMark).join(""))
+    rows.push(pos.cells.slice(row * 8, row * 8 + 8).map(stoneMark).join(" "))
   }
   let note = [`{levels[level].face} にゃんぷっぷ〜リバーシ　{rank}に{color(human)}番で挑戦。結果は{verdict}！`, scores, record]
   if champion { note.push(praise) }
-  note.push(rows.join(Str:lf))
+  note.push(`$[bg.color=508D6C {rows.join(Str:lf)}]`)
   note.push("#にゃんぷっぷリバーシ")
   if exists THIS_URL { note.push(THIS_URL) }
   return { champion: champion, praise: praise, record: record, note: note.join(Str:lf) }
