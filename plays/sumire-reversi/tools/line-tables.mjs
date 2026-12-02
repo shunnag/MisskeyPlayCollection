@@ -62,7 +62,7 @@ export function lineTables() {
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
   const file = new URL('../main.is', import.meta.url);
   const rows = Object.entries(lineTables()).map(([name, data]) => {
-    const chunks = data.match(/.{1,128}/gu).map(s => '  "' + s + '"');
+    const chunks = data.match(/.{1,512}/gu).map(s => '  "' + s + '"');
     return 'let ' + name + ' = [\n' + chunks.join('\n') + '\n].join("").to_charcode_arr()';
   });
   const source = readFileSync(file, 'utf8').replace(

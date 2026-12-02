@@ -153,6 +153,30 @@ function buttons(h) {
 const click = (h, name) => h.vm.execFnSimple(buttons(h).get(name), []);
 const postForm = h => h.screen().value.find(w => prop(w, 'form'));
 
+test('5人の顔見せ、待機、思考、着手後の表情が選んだ相手に対応する', async () => {
+  const faces = ['blobcat_hatena', 'blobcat_fishing', 'ablobcat_reading', 'blobcat_detective', 'blobcat_king'];
+  const thinking = ['blobcat_pikopiko', 'blobcat_lookingyou', 'ablobcat_difficult', 'blobcatthinking', 'blobcat_thinkowo'];
+  const frames = [];
+  const h = await open(undefined, undefined, ui => frames.push(prop(ui.value[0], 'text')?.value));
+  for (const [i, face] of faces.entries()) {
+    const top = () => prop(h.screen().value[0], 'text').value;
+    const p = h.state('levels')[i];
+    await h.vm.execFnSimple(prop(h.screen().value[1], 'onChange'), [values.STR(String(i))]);
+    const preview = prop(h.screen().value[0], 'children').value[1];
+    assert(prop(preview, 'text').value.includes(':' + face + ':'));
+    await click(h, '黒で対局');
+    assert(top().includes('Lv.' + (i + 1) + ' ' + p.name));
+    assert(top().includes(':' + face + ':') && top().includes(p.wait));
+    frames.length = 0;
+    await click(h, 'D3');
+    assert.equal(frames.length, 2);
+    assert(frames[0].includes(':' + thinking[i] + ':') && frames[0].includes(p.clue));
+    assert(frames[0].includes(':' + face + ':'));
+    assert(top().includes(p.wait) && !top().includes(':' + thinking[i] + ':'));
+    await click(h, '対局設定に戻る');
+  }
+});
+
 test('終局ノートに勝敗・今回の成績・盤面がそろい、最高難度の勝利だけを表彰する', async () => {
   const playUrl = 'https://example.com/play/sumire-test';
   const shutout = Array(63).fill(-1).concat(0);
@@ -184,15 +208,17 @@ test('終局ノートに勝敗・今回の成績・盤面がそろい、最高�
     const rows = note.split('\n').filter(s => /^(?:⚪|⚫|🟩){8}$/u.test(s));
     assert.equal(rows.length, 8);
     assert.deepEqual([...rows.join('')].map(v => v === '⚫' ? 1 : v === '⚪' ? -1 : 0), cells);
-    assert(note.endsWith('#菫リバーシ\n' + playUrl));
+    assert(note.startsWith(h.state('levels')[level].face + ' にゃんぷっぷ〜リバーシ'));
+    assert(note.endsWith('#にゃんぷっぷリバーシ\n' + playUrl));
     const banner = h.screen().value[2];
     if (celebration) {
       const text = prop(prop(banner, 'children').value[0], 'text').value;
       assert(note.includes(text));
       for (const part of [celebration, '$[sparkle', '$[tada', ':blobcat_cracker:', ':igyo:']) assert(text.includes(part));
     } else {
-      assert(!note.includes('濃紫」撃破'));
+      assert(!note.includes('王さま」撃破'));
       assert(!prop(banner, 'children'));
+      assert(prop(banner, 'text').value.includes(score > 0 ? ':blobcat_ozigi:' : score < 0 ? ':blobcat_yay:' : ':blobcat_otyanome:'));
     }
   }
 });
@@ -243,7 +269,7 @@ test('画面の座標だけで終局まで対局し、最終石数を照合', as
   assert(text.includes('黒 ' + cells.filter(x => x === 1).length));
   assert(text.includes('白 ' + cells.filter(x => x === -1).length));
   const draft = prop(prop(postForm(h), 'form'), 'text').value;
-  assert(draft.endsWith('#菫リバーシ')); // スクラッチパッドにはTHIS_URLがない。
+  assert(draft.endsWith('#にゃんぷっぷリバーシ')); // スクラッチパッドにはTHIS_URLがない。
   await click(h, '待った');
   assert(!h.state('game').over);
   assert(!postForm(h));
@@ -256,6 +282,7 @@ test('強制パスのあと同じ側が着手し、期限を迎えた探索は�
   const pos = await h.call('position', st.board);
   await h.call('settle', { pos, side: -1, last: null, notice: '', reading: '', over: false }, h.state('session'));
   assert(h.screen().value.some(w => prop(w, 'text')?.value?.includes('白はパス')));
+  assert(prop(h.screen().value[0], 'text').value.includes(':blobcat_shinpai:'));
   const initial = await h.call('initial');
   const legal = await h.call('legal', initial, 1);
   const forced = [legal[0]];

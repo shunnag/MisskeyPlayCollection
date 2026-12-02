@@ -16,7 +16,7 @@ const records = readFileSync(0, 'utf8').trim().split('\n').map(line => {
   });
   return '/' + String.fromCharCode(...rows, 9312 + +move);
 });
-const chunks = records.join('').match(/.{1,120}/gu);
+const chunks = records.join('').match(/.{1,500}/gu);
 const block = '// BEGIN OPENING BOOK (tools/opening-book.cpp → tools/pack-book.mjs)\n' +
   'let openingBook = [\n' + chunks.map(c => '  "' + c + '"').join('\n') + '\n].join("")\n// END OPENING BOOK';
 const file = new URL('../main.is', import.meta.url);
