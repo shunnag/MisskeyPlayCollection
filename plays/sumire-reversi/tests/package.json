@@ -1,0 +1,14 @@
+{
+  "name": "sumire-reversi-tests",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test reversi.test.mjs"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "devDependencies": {
+    "@syuilo/aiscript": "1.2.1"
+  }
+}
