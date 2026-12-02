@@ -33,7 +33,7 @@ async function open(t, time, user = 'kid', fetchPage = name => pages.get(name)) 
       loading = screen[1].value.get('text').value;
       assert.equal(endpoint.value, 'pages/show');
       const { username, name } = utils.valToJs(params);
-      assert.equal(username, 'shunnag');
+      assert.equal(username, 'shunnag_sub');
       calls.push(name);
       const result = fetchPage(name);
       return result === undefined ? values.ERROR('request_failed') : utils.jsToVal(result);

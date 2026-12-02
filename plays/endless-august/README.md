@@ -21,19 +21,19 @@ Playを開くと、終わらない8月の日付と、小学3年生の夏休み�
 
 ## Pagesの配信
 
-日記600文を9冊のMisskey Pageに収めています。8月は28文。9月から7月までは各月の1〜15日と16日〜月末で26文ずつ用意しています。Playは起動時に今日の1冊を読み、該当する節から1文を選びます。[Play本体](main.is) · [日記の原稿](pages/)
+Play本体は `@shunnag@misskey.io` が公開し、日記600文は `@shunnag_sub@misskey.io` の9冊のPageから配信しています。8月は28文。9月から7月までは各月の1〜15日と16日〜月末で26文ずつ用意しています。Playは起動時に今日の1冊を読み、該当する節から1文を選びます。[Play本体](main.is) · [日記の原稿](pages/)
 
 | 日記帳 | 期間 | 内容 |
 | --- | --- | --- |
-| [第1冊](https://misskey.io/@shunnag/pages/endless-august-01-sunflowers) | 8月 | 砂のトンネル、プール、夏祭り |
-| [第2冊](https://misskey.io/@shunnag/pages/endless-august-02-extra-days) | 9月〜10月前半 | 夏休みのおまけ、秋が混じる町 |
-| [第3冊](https://misskey.io/@shunnag/pages/endless-august-03-long-shadows) | 10月後半〜11月 | 帰り道、影、まどガラス |
-| [第4冊](https://misskey.io/@shunnag/pages/endless-august-04-snow-globe) | 12月〜1月前半 | 雪の中の夏、家族の席、お正月 |
-| [第5冊](https://misskey.io/@shunnag/pages/endless-august-05-spare-days) | 1月後半〜2月 | 少しちがう思い出、対になる物 |
-| [第6冊](https://misskey.io/@shunnag/pages/endless-august-06-roll-call) | 3月〜4月前半 | 出席、卒業式、新しい教室 |
-| [第7冊](https://misskey.io/@shunnag/pages/endless-august-07-pencil-marks) | 4月後半〜5月 | 通学路、えんぴつの跡、余白の返事 |
-| [第8冊](https://misskey.io/@shunnag/pages/endless-august-08-faint-writing) | 6月 | 二重の字、となりの行 |
-| [第9冊](https://misskey.io/@shunnag/pages/endless-august-09-back-cover) | 7月 | 消えかけた日付、一まい目のしみ |
+| [第1冊](https://misskey.io/@shunnag_sub/pages/endless-august-01-sunflowers) | 8月 | 砂のトンネル、プール、夏祭り |
+| [第2冊](https://misskey.io/@shunnag_sub/pages/endless-august-02-extra-days) | 9月〜10月前半 | 夏休みのおまけ、秋が混じる町 |
+| [第3冊](https://misskey.io/@shunnag_sub/pages/endless-august-03-long-shadows) | 10月後半〜11月 | 帰り道、影、まどガラス |
+| [第4冊](https://misskey.io/@shunnag_sub/pages/endless-august-04-snow-globe) | 12月〜1月前半 | 雪の中の夏、家族の席、お正月 |
+| [第5冊](https://misskey.io/@shunnag_sub/pages/endless-august-05-spare-days) | 1月後半〜2月 | 少しちがう思い出、対になる物 |
+| [第6冊](https://misskey.io/@shunnag_sub/pages/endless-august-06-roll-call) | 3月〜4月前半 | 出席、卒業式、新しい教室 |
+| [第7冊](https://misskey.io/@shunnag_sub/pages/endless-august-07-pencil-marks) | 4月後半〜5月 | 通学路、えんぴつの跡、余白の返事 |
+| [第8冊](https://misskey.io/@shunnag_sub/pages/endless-august-08-faint-writing) | 6月 | 二重の字、となりの行 |
+| [第9冊](https://misskey.io/@shunnag_sub/pages/endless-august-09-back-cover) | 7月 | 消えかけた日付、一まい目のしみ |
 
 各Pageの本文はテキストブロック1個です。`# 9月前半` のような見出しの下に、1行につき日記を1文ずつ置きます。文章は該当する見出しの下に追記すると、そのまま抽選に加わります。
 

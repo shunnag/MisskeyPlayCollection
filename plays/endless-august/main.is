@@ -1,6 +1,6 @@
 /// @ 1.2.1
 // 各月の前半・後半に読む日記帳。8月は一冊を通して同じ文章群を使う。
-let pageOwner = "shunnag"
+let pageOwner = "shunnag_sub"
 let volumes = [
   ["04-snow-globe", "05-spare-days"]
   ["05-spare-days", "05-spare-days"]
