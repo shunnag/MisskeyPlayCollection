@@ -178,7 +178,7 @@ test('5人の顔見せ、待機、思考、着手後の表情が選んだ相手�
 });
 
 test('終局ノートに勝敗・今回の成績・盤面がそろい、最高難度の勝利だけを表彰する', async () => {
-  const playUrl = 'https://example.com/play/sumire-test';
+  const playUrl = 'https://example.com/play/nyanpuppu-test';
   const shutout = Array(63).fill(-1).concat(0);
   const cases = [
     [4, 1, lineOfPlay(36).at(-1).board, 'わずか2枚差'],

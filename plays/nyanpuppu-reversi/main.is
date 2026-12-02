@@ -1,5 +1,5 @@
 /// @ 1.2.1
-// にゃんぷっぷ〜リバーシ
+// にゃんぷっぷ〜リバーシ / 思考エンジン Sumire（菫）
 // 各直線の平衡三進数と盤面を併用する。黒 = +1、白 = -1。
 let levels = [
   { name: "はてな", face: ":blobcat_hatena:", think: ":blobcat_pikopiko:", wait: "こてんと首をかしげている。", clue: "ひとつ、返せるところを見つけた！", depth: 1, ending: 2, ms: 250 }
@@ -710,7 +710,7 @@ var revision = 0
     let detail = if result.book == true "序盤譜（9手読み）" elif result.only "合法手はこの一手" elif result.exact {
       `終局まで読了・{levels[level].name}から見た最終石差 {result.score}`
     } elif result.depth == 0 "形勢評価で選択" else `{result.depth}手先まで比較`
-    g.reading = `{levels[level].name}の読み　{coord(result.sq)} ｜ {detail} ｜ {result.nodes}局面・{result.ms}ms`
+    g.reading = `思考エンジン Sumire　{coord(result.sq)} ｜ {detail} ｜ {result.nodes}局面・{result.ms}ms`
     g.side = human
   }
 }
