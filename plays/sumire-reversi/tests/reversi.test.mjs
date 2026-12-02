@@ -151,6 +151,51 @@ function buttons(h) {
   return result;
 }
 const click = (h, name) => h.vm.execFnSimple(buttons(h).get(name), []);
+const postForm = h => h.screen().value.find(w => prop(w, 'form'));
+
+test('終局ノートに勝敗・今回の成績・盤面がそろい、最高難度の勝利だけを表彰する', async () => {
+  const playUrl = 'https://example.com/play/sumire-test';
+  const shutout = Array(63).fill(-1).concat(0);
+  const cases = [
+    [4, 1, lineOfPlay(36).at(-1).board, 'わずか2枚差'],
+    [4, -1, lineOfPlay(1).at(-1).board, '見事な打ち回し'],
+    [4, -1, shutout, '一枚も残らない'],
+    [4, -1, lineOfPlay(36).at(-1).board, null],
+    [4, 1, lineOfPlay(15).at(-1).board, null],
+    [3, 1, lineOfPlay(58).at(-1).board, null],
+    [0, -1, lineOfPlay(57).at(-1).board, null],
+  ];
+  for (const [level, human, cells, celebration] of cases) {
+    const h = await open(undefined, playUrl);
+    await h.vm.execFnSimple(prop(h.screen().value[1], 'onChange'), [values.STR(String(level))]);
+    await click(h, human === 1 ? '黒で対局' : '白で対局');
+    assert(!postForm(h));
+    const pos = await h.call('position', cells);
+    await h.call('settle', { pos, side: -human, moves: [], last: null, notice: '', reading: '', over: false }, h.state('session'));
+    const button = postForm(h);
+    assert.equal(prop(button, 'text').value, '結果と盤面をノートする');
+    const note = prop(prop(button, 'form'), 'text').value;
+    const score = margin(cells) * human;
+    assert(note.includes(`Lv.${level + 1} ${h.state('levels')[level].name}に${human === 1 ? '黒' : '白'}番で挑戦`));
+    assert(note.includes('結果は' + (score > 0 ? '勝ち' : score < 0 ? '負け' : '引き分け') + '！'));
+    assert(note.includes(`⚫ 黒 ${cells.filter(x => x === 1).length}　⚪ 白 ${cells.filter(x => x === -1).length}`));
+    const corners = [0, 7, 56, 63].filter(i => cells[i] === human).length;
+    assert(note.includes(`${Math.abs(score)}枚差　｜　${60 - empties(cells)}手で終局　｜　自分の角 ${corners}/4`));
+    const rows = note.split('\n').filter(s => /^(?:⚪|⚫|🟩){8}$/u.test(s));
+    assert.equal(rows.length, 8);
+    assert.deepEqual([...rows.join('')].map(v => v === '⚫' ? 1 : v === '⚪' ? -1 : 0), cells);
+    assert(note.endsWith('#菫リバーシ\n' + playUrl));
+    const banner = h.screen().value[2];
+    if (celebration) {
+      const text = prop(prop(banner, 'children').value[0], 'text').value;
+      assert(note.includes(text));
+      for (const part of [celebration, '$[sparkle', '$[tada', ':blobcat_cracker:', ':igyo:']) assert(text.includes(part));
+    } else {
+      assert(!note.includes('濃紫」撃破'));
+      assert(!prop(banner, 'children'));
+    }
+  }
+});
 
 test('画面から白・黒の開始、盤タップと座標ボタン、待った、古い入力の破棄', async () => {
   const h = await open();
@@ -197,6 +242,11 @@ test('画面の座標だけで終局まで対局し、最終石数を照合', as
   const text = prop(h.screen().value[1], 'text').value;
   assert(text.includes('黒 ' + cells.filter(x => x === 1).length));
   assert(text.includes('白 ' + cells.filter(x => x === -1).length));
+  const draft = prop(prop(postForm(h), 'form'), 'text').value;
+  assert(draft.endsWith('#菫リバーシ')); // スクラッチパッドにはTHIS_URLがない。
+  await click(h, '待った');
+  assert(!h.state('game').over);
+  assert(!postForm(h));
 });
 
 test('強制パスのあと同じ側が着手し、期限を迎えた探索は合法手を返す', async () => {

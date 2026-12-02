@@ -510,7 +510,8 @@ var revision = 0
     Ui:C:container({
       align: "center", bgColor: "#30233D", fgColor: "#F7F2FA", rounded: true, padding: 14
       children: [
-        Ui:C:text({ text: "菫リバーシ", size: 1.65, bold: true, font: "serif" })
+        Ui:C:mfm({ text: ":nyanpuppu:　**菫リバーシ**", size: 1.65, font: "serif" })
+        Ui:C:text({ text: "にゃんぷっぷーが石を並べました。菫の対局室へようこそ。" })
         Ui:C:text({ text: "黒が先手。相手の石をはさんで返し、最後に石の多い方が勝ちです。" })
       ]
     })
@@ -539,6 +540,7 @@ var revision = 0
   game = history.pop()
   settle(game, session)
 }
+@stoneMark(stone) { return if stone == 1 "⚫" elif stone == -1 "⚪" else "🟩" }
 @boardView(g, active, token, stamp) {
   let lines = [["▫️","🇦","🇧","🇨","🇩","🇪","🇫","🇬","🇭"].join(Str:from_codepoint(8203))]
   let marks = ["1️⃣", "2️⃣", "3️⃣", "4️⃣", "5️⃣", "6️⃣", "7️⃣", "8️⃣"]
@@ -546,8 +548,7 @@ var revision = 0
     let rowText = [marks[row]]
     for let col, 8 {
       let sq = row * 8 + col
-      let stone = g.pos.cells[sq]
-      var mark = if stone == 1 "⚫" elif stone == -1 "⚪" else "🟩"
+      var mark = stoneMark(g.pos.cells[sq])
       if active && g.moves.incl(sq) {
         mark = `$[clickable.ev=p{sq} ➕]`
       } elif g.last == sq {
@@ -567,6 +568,42 @@ var revision = 0
     })]
   })
 }
+@gameResult(pos, black, white) {
+  let lead = human * pos.margin
+  let mine = if human == 1 black else white
+  let rank = `Lv.{level + 1} {levels[level].name}`
+  let verdict = if lead > 0 "勝ち" elif lead < 0 "負け" else "引き分け"
+  var cornerCount = 0
+  each let sq, [0, 7, 56, 63] {
+    if pos.cells[sq] == human { cornerCount += 1 }
+  }
+  let scores = `⚫ 黒 {black}　⚪ 白 {white}`
+  let record = `{Math:abs(lead)}枚差　｜　{60 - pos.empty}手で終局　｜　自分の角 {cornerCount}/4`
+  let champion = level == levels.len - 1 && lead > 0
+  let praise = if champion {
+    let detail = if mine == black + white "私の石が一枚も残らないなんて！　この盤、まるごとあなたのものです。" elif lead <= 4 {
+      `わずか{lead}枚差。しびれる勝負でした。この接戦をものにしたあなたと、もう一局打ちたいです！`
+    } else { `私が全力で挑んで、最後に残ったのはあなたの石が{mine}枚。見事な打ち回しでした！` }
+    [
+      "$[tada :blobcat_cracker:]　$[sparkle $[x2 🏆]]　$[tada :blobcat_cracker:]"
+      "**最高難度「濃紫」撃破！**"
+      `菫「参りました。{detail}」`
+      ":blobcat_yay: :igyo: :blobcat_yay:　対局室のみんなから、特大の拍手を！"
+    ].join(Str:lf)
+  } elif lead > 0 { ":blobcat_yay:　菫「参りました。次はどんな手を見せてくれますか？」" }
+  elif lead < 0 { ":nyanpuppu:　菫「対局ありがとうございました。またこの盤で会いましょう」" }
+  else { ":nyanpuppu:　菫「ぴったり同じ石数ですね。いい勝負でした！」" }
+  let rows = []
+  for let row, 8 {
+    rows.push(pos.cells.slice(row * 8, row * 8 + 8).map(stoneMark).join(""))
+  }
+  let note = [`:nyanpuppu: 菫リバーシ　{rank}に{color(human)}番で挑戦。結果は{verdict}！`, scores, record]
+  if champion { note.push(praise) }
+  note.push(rows.join(Str:lf))
+  note.push("#菫リバーシ")
+  if exists THIS_URL { note.push(THIS_URL) }
+  return { champion: champion, praise: praise, record: record, note: note.join(Str:lf) }
+}
 @draw(g, token, active) {
   revision += 1
   let stamp = revision
@@ -576,10 +613,25 @@ var revision = 0
     if black == white "引き分け" elif human * g.pos.margin > 0 "あなたの勝ち" else "菫の勝ち"
   } elif active { "あなたの番　➕を選んでください" } else { "菫が考えています…" }
   let ui = [
-    Ui:C:text({ text: `菫リバーシ　 Lv.{level + 1} {levels[level].name}　｜　あなたは{color(human)}`, bold: true })
+    Ui:C:mfm({ text: `:nyanpuppu: **菫の対局室**　Lv.{level + 1} {levels[level].name}　｜　あなたは{color(human)}` })
     Ui:C:text({ text: `⚫ 黒 {black}　　⚪ 白 {white}　　{status}`, bold: true })
-    boardView(g, active, token, stamp)
   ]
+  var result = null
+  if g.over {
+    result = gameResult(g.pos, black, white)
+    let banner = Ui:C:mfm({ text: result.praise })
+    if result.champion {
+      ui.push(Ui:C:container({
+        children: [banner], align: "center", bgColor: "#382643", fgColor: "#FFF4D5",
+        borderColor: "#DDB96B", borderWidth: 2, rounded: true, padding: 12
+      }))
+    } else { ui.push(banner) }
+  }
+  ui.push(boardView(g, active, token, stamp))
+  if g.over {
+    ui.push(Ui:C:text({ text: result.record }))
+    ui.push(Ui:C:postFormButton({ text: "結果と盤面をノートする", primary: true, rounded: true, form: { text: result.note } }))
+  }
   if g.last != null {
     ui.push(Ui:C:text({ text: `直前の手　{color(g.pos.cells[g.last])} {coord(g.last)}　{g.notice}` }))
   } elif g.notice != "" { ui.push(Ui:C:text({ text: g.notice })) }
