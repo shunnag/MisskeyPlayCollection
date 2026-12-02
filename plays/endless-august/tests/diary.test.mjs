@@ -4,6 +4,7 @@ import test from 'node:test';
 import { Interpreter, Parser, utils, values } from '@syuilo/aiscript';
 
 const root = new URL('../', import.meta.url);
+const playUrl = 'https://example.com/play/test-diary';
 const program = Parser.parse(readFileSync(new URL('main.is', root), 'utf8'));
 const pages = new Map();
 for (const file of readdirSync(new URL('pages/', root))) {
@@ -29,6 +30,7 @@ async function open(t, time, user = 'kid', fetchPage = name => pages.get(name)) 
   t.mock.timers.enable({ apis: ['Date'], now: Date.parse(time) });
   const vm = new Interpreter({
     USER_ID: utils.jsToVal(user),
+    THIS_URL: utils.jsToVal(playUrl),
     'Mk:api': values.FN_NATIVE(([endpoint, params]) => {
       loading = screen[1].value.get('text').value;
       assert.equal(endpoint.value, 'pages/show');
@@ -95,7 +97,7 @@ test('平年・うるう年・世紀年の全日で日付とPageの段階が一�
         assert.equal(app.calls.length, 1);
         const section = sectionsOf(pages.get(app.calls[0])).find(block => block.title === sectionOf(date));
         assert(section?.lines.includes(diary), date);
-        const postText = [heading, `<center>$[font.serif ${diary}]</center>`, '#今日は何日？'].join('\n');
+        const postText = [heading, `<center>$[font.serif ${diary}]</center>`, '#今日は何日？', playUrl].join('\n');
         assert.deepEqual(app.post(), { text: '投稿', rounded: true, primary: true, form: { text: postText } });
       } finally { app.close(); }
     }

@@ -78,7 +78,7 @@ let volumes = [
     text: "投稿"
     rounded: true
     primary: true
-    form: { text: [headingText, `<center>$[font.serif {entry}]</center>`, "#今日は何日？"].join(Str:lf) }
+    form: { text: [headingText, `<center>$[font.serif {entry}]</center>`, "#今日は何日？", THIS_URL].join(Str:lf) }
   })
   Ui:render([heading, Ui:C:container({ align: "center", children: [diary, post] })])
 }
