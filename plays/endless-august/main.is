@@ -1,0 +1,86 @@
+/// @ 1.2.1
+// 各月の前半・後半に読む日記帳。8月は一冊を通して同じ文章群を使う。
+let pageOwner = "shunnag"
+let volumes = [
+  ["04-snow-globe", "05-spare-days"]
+  ["05-spare-days", "05-spare-days"]
+  ["06-roll-call", "06-roll-call"]
+  ["06-roll-call", "07-pencil-marks"]
+  ["07-pencil-marks", "07-pencil-marks"]
+  ["08-faint-writing", "08-faint-writing"]
+  ["09-back-cover", "09-back-cover"]
+  ["01-sunflowers", "01-sunflowers"]
+  ["02-extra-days", "02-extra-days"]
+  ["02-extra-days", "03-long-shadows"]
+  ["03-long-shadows", "03-long-shadows"]
+  ["04-snow-globe", "04-snow-globe"]
+]
+
+@calendar(now) {
+  let date = Date:to_iso_str(now, 540).slice(0, 10)
+  let year = date.slice(0, 4).to_num()
+  let month = date.slice(5, 7).to_num()
+  let day = date.slice(8, 10).to_num()
+  let startYear = if month >= 8 year else year - 1
+  // 日本の日付をそろえてからUTCの午前0時どうしを引く。2月29日も丸一日になる。
+  let start = Date:parse(`{startYear}-08-01T00:00:00Z`)
+  let elapsedDays = (Date:parse(`{date}T00:00:00Z`) - start) / 86400000
+  let half = if day <= 15 0 else 1
+  let suffix = if month == 8 "" elif half == 0 "前半" else "後半"
+  return {
+    date: date
+    augustDay: elapsedDays + 1
+    volume: `endless-august-{volumes[month - 1][half]}`
+    section: `{month}月{suffix}`
+  }
+}
+
+@entriesFor(page, section) {
+  if Core:type(page) != "obj" || Core:type(page.content) != "arr" { return [] }
+  let entries = []
+  each let block, page.content {
+    if Core:type(block) != "obj" || block.type != "text" || Core:type(block.text) != "str" { continue }
+    var reading = false
+    each let line, block.text.split(Str:lf) {
+      let value = line.trim()
+      if value.starts_with("# ") {
+        reading = value == `# {section}`
+      } elif reading && value != "" {
+        entries.push(value)
+      }
+    }
+  }
+  return entries
+}
+
+@openDiary() {
+  let today = calendar(Date:now())
+  let dateLabel = `$[x2 **8月{today.augustDay}日**]`
+  let displayDate = if today.augustDay == 1 `$[sparkle ✧ {dateLabel} ✧]` else dateLabel
+  let headingText = `<center>今日は {displayDate} です</center>`
+  let heading = Ui:C:mfm({ text: headingText })
+  Ui:render([heading, Ui:C:mfm({ text: "<center>:blobcat_drawing:</center>" })])
+  let page = Mk:api("pages/show", { username: pageOwner, name: today.volume })
+  let entries = entriesFor(page, today.section)
+  if entries.len == 0 {
+    Ui:render([
+      heading
+      Ui:C:text({ text: "今日の日記を読み込めませんでした。" })
+      Ui:C:button({ text: "もう一度開く", onClick: openDiary })
+    ])
+    return null
+  }
+  let reader = if USER_ID == null "guest" else `user-{USER_ID}`
+  let draw = Math:gen_rng(`endless-august|{today.date}|{reader}`, { algorithm: "rc4_legacy" })
+  let entry = entries[draw(0, entries.len - 1)]
+  let diary = Ui:C:text({ text: entry, font: "serif" })
+  let post = Ui:C:postFormButton({
+    text: "投稿"
+    rounded: true
+    primary: true
+    form: { text: [headingText, `<center>$[font.serif {entry}]</center>`, "#今日は何日？"].join(Str:lf) }
+  })
+  Ui:render([heading, Ui:C:container({ align: "center", children: [diary, post] })])
+}
+
+openDiary()

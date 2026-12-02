@@ -1,5 +1,6 @@
 # 作品一覧
 
+- [今日は何日？](endless-august/) — 今日の日付を表示します。[Misskey.ioで遊ぶ](https://misskey.io/play/au8w9p5m3vsj02ho)
 - [にゃんぷっぷーとあそぼう！](nyanpuppu/) — にゃんぷっぷーに名前をつけて遊び、ごはんと水をあげて育てる Play。AiScript 1.2.1 対応版です。[フォーク版で遊ぶ](https://misskey.io/play/au7fq2u07vby0dj6) · [原作のセーブをフォーク版に引き継ぐ](nyanpuppu/#原作の育成データをフォーク版に引き継ぐ)
 
 ## 過去に制作した Play
