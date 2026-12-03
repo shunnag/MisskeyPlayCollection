@@ -101,7 +101,7 @@ let extraStarts = [6, 8, 12, 16, 18, 24, 24, 32, 12, 28, 56]
 let wordRates = [0, 0, 15, 22, 30]
 var coastGuests = null
 var coastBanks = {}
-var nextCoastRetry = 0
+var nextCatalogRetry = 0
 var busy = false
 var result = ""
 var lastTags = ""
@@ -145,10 +145,13 @@ let levelCap = 100
 let unlockLevel = 50
 // 累計額は0.1 NP単位。まとめて育てても1回ずつと同じ価格になる。
 let trainingCosts = [0]
+let practiceCosts = [0]
 for let i, levelCap - 1 {
   let level = i + 1
   let advanced = Math:max(0, level - 44)
-  trainingCosts.push(trainingCosts[i] + 1 + Math:floor(i / 8) + 2 * advanced * advanced)
+  let cost = 1 + Math:floor(i / 8) + 2 * advanced * advanced
+  trainingCosts.push(trainingCosts[i] + cost)
+  practiceCosts.push(practiceCosts[i] + Math:ceil(cost / 10))
 }
 @save() { Mk:save(saveKey, log) }
 @legacyPlaces(state) {
@@ -306,15 +309,28 @@ var indexed = false
 let metadata = {}
 var remaining = []
 var seaSlots = {}
+var seaNames = []
+var lockedMissing = 0
+@allGearMax() {
+  return gear.every(@(g, slot){ log.owned[slot] == g.items.len - 1 }) && log.levels.every(@(row){ row.every(@(level){ level == levelCap }) })
+}
+var seaUnlocked = allGearMax()
 var seaReady = false
+@refreshSeaAccess() {
+  let unlocked = allGearMax()
+  if unlocked != seaUnlocked { seaReady = false; seaUnlocked = unlocked }
+}
 @catalogue() {
   if indexed { return true }
-  registry = CUSTOM_EMOJIS
-  if registry.len == 0 {
-    let response = Mk:api("emojis", {})
-    if Core:type(response) != "obj" || Core:type(response.emojis) != "arr" || response.emojis.len == 0 { return false }
+  if Date:now() < nextCatalogRetry { return false }
+  nextCatalogRetry = Date:now() + 60000
+  // 公開目録は指定のある絵文字だけ isSensitive: true を返す。
+  let response = Mk:api("emojis", {})
+  if Core:type(response) == "obj" && Core:type(response.emojis) == "arr" && response.emojis.len > 0 {
     registry = response.emojis
-  }
+  } elif CUSTOM_EMOJIS.some(@(item){ item.isSensitive == true }) {
+    registry = CUSTOM_EMOJIS
+  } else { return false }
   for let part, Math:ceil(registry.len / 256) {
     let start = part * 256
     registry.slice(start, start + 256).map(@(item){ Obj:set(metadata, seaKey(item.name), item) })
@@ -356,9 +372,7 @@ var seaReady = false
   return item.isSensitive != true && !(Core:type(roles) == "arr" && roles.len > 0)
 }
 @prepareCoast() {
-  if coastGuests != null || (!indexed && Date:now() < nextCoastRetry) { return null }
-  nextCoastRetry = Date:now() + 60000
-  if !catalogue() { return null }
+  if coastGuests != null || !catalogue() { return null }
   let stock = extraStarts.map(@(_){ {names: [], sorted: false} })
   let categories = {}
   for let part, Math:ceil(registry.len / 256) {
@@ -389,7 +403,7 @@ var seaReady = false
   if bank == null || bank.day != day {
     let names = if words { [] } else { pools[slot].filter(@(name){
       let item = Obj:get(metadata, seaKey(name))
-      if item == null { return true }
+      if item == null { return !indexed && (homePools[slot].incl(name) || nearGuests[slot].incl(name)) }
       let cat = item.category
       return coastAllowed(item) && !(Core:type(cat) == "str" && (cat == "Letters" || cat.starts_with("Letters / ")))
     }) }
@@ -434,14 +448,23 @@ var seaReady = false
 @prepareSea() {
   if seaReady { return true }
   if !catalogue() { return false }
+  lockedMissing = 0
+  seaNames = []
+  remaining = []
+  seaSlots = {}
   for let part, Math:ceil(registry.len / 256) {
     let start = part * 256
-    let names = registry.slice(start, start + 256).flat_map(@(emoji){
-      if Obj:has(log.book, seaKey(emoji.name)) { [] } else { emoji.name }
-    })
+    let batch = registry.slice(start, start + 256)
+    let eligible = if seaUnlocked { batch } else { batch.filter(@(e){ e.isSensitive != true }) }
+    if eligible.len < batch.len {
+      lockedMissing += batch.filter(@(e){ e.isSensitive == true && !Obj:has(log.book, seaKey(e.name)) }).len
+    }
+    let names = eligible.map(@(e){ e.name })
+    seaNames = seaNames.concat(names)
+    let missing = names.filter(@(name){ !Obj:has(log.book, seaKey(name)) })
     let base = remaining.len
-    names.map(@(name, i){ Obj:set(seaSlots, seaKey(name), base + i) })
-    remaining = remaining.concat(names)
+    missing.map(@(name, i){ Obj:set(seaSlots, seaKey(name), base + i) })
+    remaining = remaining.concat(missing)
   }
   seaReady = true
   return true
@@ -459,6 +482,7 @@ var seaReady = false
 }
 @oceanHaul(draw, rod) {
   if !prepareSea() { return {section: -1} }
+  if seaNames.len == 0 { return bootHaul() }
   let tideWeek = week(japanDay())
   let schoolDay = tideWeek > log.shoalWeek
   let limit = if schoolDay { if rod == 5 { 8 } else { 32 } } else { 1 }
@@ -471,16 +495,25 @@ var seaReady = false
       names.push(name)
     }
   } else {
-    let name = registry[draw(0, registry.len - 1)].name
+    let name = seaNames[draw(0, seaNames.len - 1)]
     names.push(name)
     takeName(name)
   }
   for names.len { sizes.push(draw(18, 68 + log.worn[2] * 15)) }
   return {section: 4, tideWeek: tideWeek, names: names, sizes: sizes, pay: 52 + 4 * log.worn[0] + 2 * names.len}
 }
-@seaProgress() { `{registry.len - remaining.len} / {registry.len}` }
+@seaFound() { registry.len - remaining.len - lockedMissing }
+@seaProgress() { `{seaFound()} / {registry.len}` }
 
-@bootHaul() { {section: 2, name: "rain_boots", icon: ":rain_boots:", story: "", pay: 1, size: 0} }
+@catchIcon(icon, fallback) {
+  if seaUnlocked || !catalogue() { return icon }
+  let item = Obj:get(metadata, seaKey(icon.slice(1, icon.len - 1)))
+  return if item != null && item.isSensitive == true { fallback } else { icon }
+}
+@bootHaul() {
+  let icon = catchIcon(":rain_boots:", "🥾")
+  return {section: 2, name: "rain_boots", icon: icon, plain: icon == "🥾", story: "", pay: 1, size: 0}
+}
 @roll(method, draw) {
   let z = zone()
   let rod = log.worn[1]
@@ -488,7 +521,7 @@ var seaReady = false
     let available = legends.filter(@(event){ event.min <= z })
     let i = draw(0, available.len - 1)
     let event = available[i]
-    return {key: `E{i}`, section: 3, name: event.title, icon: event.icon, story: event.text, pay: 0, size: 0}
+    return {key: `E{i}`, section: 3, name: event.title, icon: catchIcon(event.icon, "💥"), story: event.text, pay: 0, size: 0}
   }
   if log.turns == 0 || z == 0 || draw(1, 100) <= 18 - log.worn[4] * 4 {
     return bootHaul()
@@ -589,7 +622,7 @@ let wearSigns = [
     }
     log.shoalWeek = Math:max(log.shoalWeek, haul.tideWeek)
     let faces = haul.names.slice(0, 4).map(@(name){ `:{name}:` }).join("　")
-    let mark = if remaining.len == 0 { "✦ コンプリート" } elif discoveries > 0 { "✦ NEW" } else { "" }
+    let mark = if seaFound() == registry.len { "✦ コンプリート" } elif discoveries > 0 { "✦ NEW" } else { "" }
     let size = if haul.names.len > 1 { `大漁 ×{haul.names.len}` } else { `{haul.sizes[0]} cm` }
     result = `**{catchCall(haul)}**　{faces}{Str:lf}{size}　{mark}　𖤐 {seaProgress()}　🪙 +{points(haul.pay)}`
     if haul.names.len > 1 {
@@ -605,13 +638,13 @@ let wearSigns = [
     result = `$[x2 {haul.icon}]　{haul.story}`
     lastBoast = `{haul.icon} {haul.story}`
   } else {
-    let count = record(haul.name, haul.size)
+    let count = if haul.plain == true { 0 } else { record(haul.name, haul.size) }
     if count == 1 && haul.section != 2 { discoveries = 1 }
     if seaReady { takeName(haul.name) }
-    let mark = if count == 1 { "✦ NEW" } else { `×{count}` }
+    let mark = if count == 0 { "" } elif count == 1 { "✦ NEW" } else { `×{count}` }
     let size = if haul.section == 2 { "桟橋の長靴" } elif haul.wordCatch == true { `✉️ ことばの小瓶　{haul.size} cm` } else { `{haul.size} cm` }
     result = `**{catchCall(haul)}**　$[x2 {haul.icon}]{Str:lf}{size}　<small>{mark}　🪙 +{points(haul.pay)}</small>`
-    lastTags = tags(haul.name)
+    if count > 0 { lastTags = tags(haul.name) }
     lastBoast = `{haul.icon} が釣れた！　{size}`
   }
   let bonus = discoveries * (if haul.section == 4 { 25 } else { firstPrizes[zone()] })
@@ -878,7 +911,7 @@ let pondView = Ui:C:container({align: "center", children: [
     if log.owned[i] < g.costs.len && nextItemReady(i) && g.costs[log.owned[i]] <= log.coins { return true }
     if i == baitSlot { return false }
     let level = log.levels[i][log.worn[i]]
-    return level < levelCap && trainingPrice(level, 1) <= log.coins
+    return level < levelCap && trainingPrice(level, 1, i, log.worn[i]) <= log.coins
   })
   scene(spot, 0, 0)
   let actions = if replacements.len > 0 { replacementActions(replacements[0]) } else {
@@ -964,7 +997,7 @@ let pondView = Ui:C:container({align: "center", children: [
   let price = if unlock { g.costs[tier - 1] } else { g.refills[tier] }
   if log.coins < price { return null }
   log.coins -= price
-  if unlock { log.owned[slot] = tier }
+  if unlock { log.owned[slot] = tier; refreshSeaAccess() }
   if slot > 0 { log.stock[slot][tier] += g.uses[tier] }
   rack = slot
   viewing = tier
@@ -972,16 +1005,22 @@ let pondView = Ui:C:container({align: "center", children: [
   equip(slot, tier)
   if replacing { pond() } else { shop() }
 }
-@trainingPrice(level, count) {
-  return trainingCosts[level + count - 1] - trainingCosts[level - 1]
+@isPractice(slot, tier) {
+  let last = gear[slot].items.len - 1
+  return tier < last && log.owned[slot] == last && log.levels[slot][last] == levelCap
+}
+@trainingPrice(level, count, slot, tier) {
+  let costs = if isPractice(slot, tier) { practiceCosts } else { trainingCosts }
+  return costs[level + count - 1] - costs[level - 1]
 }
 @train(slot, tier, level, count) {
   if busy || slot >= baitSlot || tier > log.owned[slot] || count < 1 || count > 10 || level + count > levelCap { return null }
   if log.levels[slot][tier] != level { return null }
-  let price = trainingPrice(level, count)
+  let price = trainingPrice(level, count, slot, tier)
   if log.coins < price { return null }
   log.coins -= price
   log.levels[slot][tier] = level + count
+  if level + count == levelCap { refreshSeaAccess() }
   save()
   shop()
 }
@@ -1014,11 +1053,13 @@ let pondView = Ui:C:container({align: "center", children: [
     ink(`**{label}**{status}{detail}`)
   ]
   if level != null && level < levelCap {
-    let price = trainingPrice(level, 1)
-    panel.push(Ui:C:button({text: `Lv.{level + 1}に育てる　{points(price)} NP`, rounded: true, disabled: log.coins < price, onClick: @(){ train(slot, tier, level, 1) }}))
+    let price = trainingPrice(level, 1, slot, tier)
+    let label = if isPractice(slot, tier) { "　🐾 おさらい価格" } else { "" }
+    panel.push(Ui:C:button({text: `Lv.{level + 1}に育てる　{points(price)} NP{label}`, rounded: true, disabled: log.coins < price, onClick: @(){ train(slot, tier, level, 1) }}))
     let batch = Math:min(10, levelCap - level)
-    if batch > 1 && log.coins >= trainingPrice(level, batch) {
-      panel.push(Ui:C:button({text: `Lv.{level + batch}まで育てる　{points(trainingPrice(level, batch))} NP`, rounded: true, onClick: @(){ train(slot, tier, level, batch) }}))
+    let batchPrice = trainingPrice(level, batch, slot, tier)
+    if batch > 1 && log.coins >= batchPrice {
+      panel.push(Ui:C:button({text: `Lv.{level + batch}まで育てる　{points(batchPrice)} NP`, rounded: true, onClick: @(){ train(slot, tier, level, batch) }}))
     }
   }
   if canRefill(slot, tier) {
@@ -1057,7 +1098,7 @@ var albumProgress = ""
   if tab == 0 {
     if !catalogue() { return `絵文字の記録　{found}種` }
     total = registry.len
-    found = if seaReady { total - remaining.len } else { shelf.filter(@(key){ Obj:has(metadata, key) }).len }
+    found = if seaReady { seaFound() } else { shelf.filter(@(key){ Obj:has(metadata, key) }).len }
   }
   let value = Math:round(found * 100000 / total) / 1000
   let rate = if found > 0 && value == 0 { "0.001%未満" }
@@ -1087,7 +1128,7 @@ var albumProgress = ""
   let key = shelf[i]
   if tab == 1 {
     let event = legends[key.slice(1, key.len).to_num()]
-    return {label: event.title, icon: event.icon, count: Obj:get(log.events, key), best: 0}
+    return {label: event.title, icon: catchIcon(event.icon, "💥"), count: Obj:get(log.events, key), best: 0}
   }
   let name = key.slice(2, key.len)
   let stats = Obj:get(log.book, key)
@@ -1239,7 +1280,7 @@ let backupWords = [
       if view.finds.len != 0 || view.level != 0 { return false }
     } elif view.finds.len > viewGoals[view.stage] || (view.finds.len > 0 && view.level == 0) { return false }
     if !view.finds.every(@(name, i){
-      Core:type(name) == "str" && Obj:has(s.book, seaKey(name)) && (if spot == 0 { name == "rain_boots" } else { view.finds.index_of(name) == i })
+      Core:type(name) == "str" && (if spot == 0 { name == "rain_boots" } else { Obj:has(s.book, seaKey(name)) && view.finds.index_of(name) == i })
     }) { return false }
   }
   let eventKeys = legends.map(@(_, i){ `E{i}` })
@@ -1308,8 +1349,7 @@ let backupCover = "$[x2 :ablobcat_reading:]　**採集帳のバックアップ**
             active = false
             log = next
             seaReady = false
-            remaining = []
-            seaSlots = {}
+            refreshSeaAccess()
             result = ""
             lastTags = ""
             lastBoast = ""

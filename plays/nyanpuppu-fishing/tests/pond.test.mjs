@@ -46,7 +46,10 @@ async function open(store = {}, raw = null, catalog = [], fetched = null, save =
       return values.BOOL(answer);
     }),
     'Mk:api': values.FN_NATIVE(([route, params]) => {
-      if (route.value === 'emojis') return fetched ? utils.jsToVal({emojis:fetched}) : values.ERROR('request_failed');
+      if (route.value === 'emojis') {
+        const entries = fetched ?? catalog;
+        return entries.length ? utils.jsToVal({emojis:entries}) : values.ERROR('request_failed');
+      }
       assert.equal(route.value, 'pages/show');
       assert.deepEqual(utils.valToJs(params), {username: 'shunnag_sub', name: 'nyanpuppu-fishing-tide'});
       const feed = typeof raw === 'function' ? raw() : raw;
@@ -926,6 +929,106 @@ test('resuming, retired emojis, last missing shortcode, weekly shoal, offline re
   assert.equal(offline.state('lastBoast'),'');
 });
 
+test('sensitive catches require all 22 named levels and the last bait, including for repeats and shoals', async () => {
+  const catalog = [
+    {name:'plain',category:'Animals'},
+    {name:'explicit_false',isSensitive:false,category:'Animals'},
+    {name:'hidden',isSensitive:true,category:'Animals'},
+    {name:'old_hidden',isSensitive:true,category:'Letters / Japanese'},
+  ];
+  const stripped = catalog.map(({name,category})=>({name,category}));
+  const feed = sample.replace('fugu\n','removed hidden plain\n');
+  const base = await open({[oldKey]:knownTackle([4,6,4,4,4],100000)},feed,stripped,catalog);
+  const save = base.log();
+  save.levels.forEach(row=>row.fill(100));
+  save.levels[2][0]=99;
+  save.book={'e/old_hidden':[1,27]};
+  const g = await open({[key]:save},feed,stripped,catalog);
+  assert.deepEqual(await g.call('coastBank',1,1),['plain','explicit_false']);
+  assert.deepEqual(await g.call('coastBank',2,1,true),[]);
+  await g.call('showTab',0);
+  assert.equal(await g.call('seaProgress'),'1 / 4');
+  assert.deepEqual(g.state('seaNames'),['plain','explicit_false']);
+  const shoal=await g.roll(1,[100,100,1,0,24,25]);
+  assert.deepEqual(shoal.names,['explicit_false','plain']);
+  await g.call('land',shoal);
+  assert.equal(await g.call('seaProgress'),'3 / 4');
+  assert.doesNotMatch(g.state('result'),/コンプリート/);
+  const repeat=await g.roll(1,[100,100,1,25]);
+  assert.deepEqual(repeat.names,['explicit_false']);
+  await g.call('land',repeat);
+  await g.call('showTab',0);
+  assert.match(g.draft(),/3 \/ 4種（75%）/);
+  const price=await g.call('trainingPrice',99,1,2,0);
+  const coins=g.field('coins');
+  await g.call('train',2,0,99,1);
+  assert.equal(g.field('coins'),coins-price);
+  const last=await g.roll(1,[100,100,1,0,25]);
+  assert.deepEqual(last.names,['hidden']);
+  await g.call('land',last);
+  assert.match(g.state('result'),/コンプリート/);
+  assert.deepEqual(g.field('book')['e/old_hidden'],[1,27]);
+  const max=g.log();
+  max.owned[4]=3;
+  max.worn[4]=0;
+  max.stock[4][4]=0;
+  max.stock[1][5]=0;
+  max.book={};
+  const bait=await open({[key]:max},feed,stripped,catalog);
+  await bait.call('prepareSea');
+  assert.deepEqual(bait.state('seaNames'),['plain','explicit_false']);
+  await bait.call('buy',4,4,true);
+  await bait.call('prepareSea');
+  assert.deepEqual(bait.state('seaNames'),catalog.map(e=>e.name));
+  assert.equal(await bait.call('allGearMax'),true);
+  const unlocked = await open(bait.store,feed,stripped,catalog);
+  await unlocked.call('prepareSea');
+  const backup=await g.call('packLog',save);
+  unlocked.confirm(true);
+  await unlocked.call('importLog');
+  await unlocked.paste(backup);
+  await unlocked.click('内容を確認');
+  assert.deepEqual(unlocked.state('seaNames'),['plain','explicit_false']);
+});
+
+test('mastering the final item gives the same practice price for single and bulk training in that slot', async () => {
+  const base=await open({[oldKey]:knownTackle([4,6,4,4,4],100000)});
+  const save=base.log();
+  save.levels[1][6]=99;
+  save.levels[1][0]=90;
+  const g=await open({[key]:save});
+  const normal=await g.call('trainingPrice',90,10,1,0);
+  await g.call('train',1,6,99,1);
+  assert.equal(await g.call('trainingPrice',90,10,2,0),normal);
+  const reduced=await g.call('trainingPrice',90,10,1,0);
+  assert.ok(reduced>=normal/10 && reduced<normal/10+10);
+  const singles=await Promise.all(Array.from({length:10},(_,i)=>g.call('trainingPrice',90+i,1,1,0)));
+  assert.equal(reduced,singles.reduce((a,b)=>a+b,0));
+  await g.call('setRack',1,0);
+  assert.match(g.button('Lv.91に育てる').get('text').value,/おさらい価格/);
+  const before=g.field('coins');
+  await g.click('Lv.100まで育てる');
+  assert.equal(g.field('levels')[1][0],100);
+  assert.equal(before-g.field('coins'),reduced);
+});
+
+test('unverified feed names stay out while offline and a newly flagged boot or mishap uses a plain icon', async () => {
+  const feed=sample.replace('fugu\n','offline_stranger fugu\n');
+  const store={[oldKey]:knownTackle([0,1,0,0,0])};
+  const offline=await open(store,feed,[{name:'offline_stranger',category:'Animals'}],[]);
+  assert.ok(!(await offline.call('coastBank',1,1)).includes('offline_stranger'));
+  const catalog=[{name:'rain_boots',isSensitive:true},{name:'murakamisan_shock',isSensitive:true}];
+  const g=await open(store,feed,catalog,[]);
+  const boot=await g.roll(0,[1]);
+  assert.equal(boot.icon,'🥾');
+  await g.call('land',boot);
+  assert.deepEqual(g.field('book'),{});
+  assert.equal((await g.roll(1,[1,0])).icon,'💥');
+  await g.call('prepareSea');
+  assert.deepEqual(g.state('seaNames'),[]);
+  assert.equal(await g.call('seaProgress'),'0 / 2');
+});
+
 test('each named item grows independently through 100 levels, at increasing prices', async () => {
   const base = await open({[oldKey]:knownTackle([4,6,4,4,4],5_000_000)},sample,testCatalog);
   const previous = base.store[key];
@@ -1017,7 +1120,8 @@ test('measure new catches in a half-collected shore pool at three loadout levels
   for (const [level,expected] of [[1,0.80],[50,0.898],[100,0.998]]) {
     const saved=source.log();
     saved.worn.slice(0,4).forEach((tier,slot)=>{saved.levels[slot][tier]=level;});
-    const g=await open({[key]:saved},feed,testCatalog,null,false);
+    const entries = ['seen_a','seen_b','new_a','new_b'].map(name=>({name}));
+    const g=await open({[key]:saved},feed,entries,null,false);
     let seed=11927;
     const draw=values.FN_NATIVE(([a,b])=>{
       seed=seed*48271%2147483647;
@@ -1047,7 +1151,8 @@ test('message bottles are a separate midgame cast catch, rotate at JST midnight 
   catalog.push({name:'blocked',category:categories[0],isSensitive:true},
     {name:'role_only',category:categories[0],roleIdsThatCanBeUsedThisEmojiAsReaction:['role']},
     {name:'bad=name',category:categories[1]},
-    {name:'blobcat',category:'006 Blobcat'}, {name:'fugu',category:'Animals / Fish'});
+    {name:'blobcat',category:'006 Blobcat'}, {name:'fugu',category:'Animals / Fish'},
+    ...sample.split('\n').slice(4).map(name=>({name})));
   const feed=sample.replace('blobcat\nfugu','blobcat word_0_5\nfugu word_1_1');
   const shallow=await open({[oldKey]:knownTackle([0,1,0,0,0])},feed,catalog);
   assert.deepEqual(await shallow.call('coastBank',1,0),['blobcat']);
@@ -1087,7 +1192,7 @@ test('training and switching tackle change the actual cast bank in the same wate
   const entries = ['fugu','mackerel','kusahugu','bora','extra_fish'].map(name=>({name,category:'Animals / Fish'}));
   const more=Array.from({length:12},(_,i)=>'shore_'+i);
   entries.push(...more.map(name=>({name,category:'Animals'})));
-  entries.push({name:'rain_boots',category:'Objects'}, {name:'letters',category:'Letters / Japanese'},
+  entries.push({name:'blobcat'}, {name:'rain_boots',category:'Objects'}, {name:'letters',category:'Letters / Japanese'},
     {name:'sensitive',category:'Animals',isSensitive:true},
     {name:'restricted',category:'Animals',roleIdsThatCanBeUsedThisEmojiAsReaction:['role']}, entries[1]);
   let feed=sample;
@@ -1134,7 +1239,8 @@ test('same-day midgame casting gains species throughout the numeric levels in al
   const path=process.env.NYAPOND_TEST_CATALOG;
   const groups=['Animals','Materials / Foods','Objects','002 Ai','006 Blobcat','005 Blob','007 BlobCatMeow','Letters / Japanese / 挨拶','Letters / Japanese','Letters / English'];
   const catalog=path ? JSON.parse(readFileSync(path,'utf8')).emojis :
-    groups.flatMap((category,z)=>Array.from({length:230},(_,i)=>({name:'guest_'+z+'_'+i,category})));
+    [...sample.split('\n').slice(2).map(name=>({name})),
+      ...groups.flatMap((category,z)=>Array.from({length:230},(_,i)=>({name:'guest_'+z+'_'+i,category})))];
   const feed=path ? JSON.parse(execFileSync('python3',['-B',fileURLToPath(new URL('simulation-tides.py',import.meta.url)),path],{encoding:'utf8'}))[0] : sample;
   const original=await open({[oldKey]:knownTackle([1,2,1,0,1])},feed,catalog);
   const daily=original.state('pools');
@@ -1197,6 +1303,8 @@ async function simulate({catalog, tides, castsPerDay, seed, invest, setDate, cas
   const gear = g.state('gear');
   const costs = g.state('trainingCosts');
   const unlockLevel=g.state('unlockLevel');
+  const safeMissing = new Set(catalog.filter(e=>!e.isSensitive).map(e=>e.name));
+  const sensitive = new Set(catalog.filter(e=>e.isSensitive).map(e=>e.name));
   const milestones = {};
   const minEquipped = () => {
     const levels=g.field('levels');
@@ -1206,7 +1314,7 @@ async function simulate({catalog, tides, castsPerDay, seed, invest, setDate, cas
   let bonusTotal = 0;
   let spending = 0;
   let maxed = false;
-  for (; day < 2100; day++) {
+  for (; day < 10000; day++) {
     setDate(firstDay+day*dayMs);
     await g.call('checkIn');
     if (day && g.field('worn')[1] < 5) await g.call('readTide');
@@ -1250,23 +1358,40 @@ async function simulate({catalog, tides, castsPerDay, seed, invest, setDate, cas
       const equipped=g.field('worn');
       if (!next && invest && !maxed && trainingBudget>=costs[1]) {
         const levels=g.field('levels');
-        const choices=equipped.slice(0,4).map((tier,slot)=>({tier,slot,lv:levels[slot][tier]})).sort((a,b)=>a.lv-b.lv);
-        const {slot,tier,lv}=choices[0];
-        const price=costs[lv]-costs[lv-1];
-        if (lv<100 && price<=trainingBudget && price+30<=g.field('coins')) {
-          await g.call('train',slot,tier,lv,1);
-          trainingBudget -= price;
-          spending += price;
-        }
-        if (lv===100 && !next && equipped.every((tier,i)=>tier===owned[i])) {
+        const top=owned.slice(0,4).map((tier,slot)=>({tier,slot,lv:levels[slot][tier]})).sort((a,b)=>a.lv-b.lv);
+        const old=top[0].lv===100;
+        const choice=old ? levels.flatMap((row,slot)=>row.map((lv,tier)=>({slot,tier,lv}))).find(x=>x.lv<100) : top[0];
+        if (!choice) {
           maxed=true;
           milestones.max=day+1;
+        } else {
+          const {slot,tier,lv}=choice;
+          let count=old ? Math.min(10,100-lv) : 1;
+          const available=Math.min(g.field('coins')-30,old ? Infinity : trainingBudget);
+          let price=await g.call('trainingPrice',lv,count,slot,tier);
+          while (count>1 && price>available) price=await g.call('trainingPrice',lv,--count,slot,tier);
+          if (price<=available) {
+            await g.call('train',slot,tier,lv,count);
+            assert.equal(g.field('levels')[slot][tier],lv+count);
+            if (!old) trainingBudget -= price;
+            spending += price;
+          }
         }
       }
       const deep=equipped[1]>=5;
       if (deep) milestones.sea ??= day+1;
       const before=g.field('coins');
       const haul=await g.invoke('roll',values.NUM(deep || castBeforeSea ? 1 : 0),draw);
+      const section=haul.value.get('section').value;
+      const names=section===4 ? haul.value.get('names').value.map(e=>e.value)
+        : [0,1,2].includes(section) ? [haul.value.get('name').value] : [];
+      for (const name of names) {
+        safeMissing.delete(name);
+        if (sensitive.has(name) && !milestones.firstSensitive) {
+          assert.equal(await g.call('allGearMax'),true);
+          milestones.firstSensitive=day+1;
+        }
+      }
       await g.invoke('land',haul);
       const income=g.field('coins')-before;
       bonusTotal+=income-haul.value.get('pay').value;
@@ -1275,14 +1400,16 @@ async function simulate({catalog, tides, castsPerDay, seed, invest, setDate, cas
       if (found>=1000) milestones.thousand ??= day+1;
       if (found>=catalog.length/2) milestones.half ??= day+1;
       if (!milestones.month && day===29 && cast===castsPerDay-1) milestones.month=[found,minEquipped()];
-      if (deep && g.state('result').includes('コンプリート')) {
+      if (safeMissing.size===0) milestones.safe ??= day+1;
+      if (deep && (g.state('result').includes('コンプリート') || (!invest && !safeMissing.size))) {
         const log=g.log();
-        assert.ok(catalog.every(e=>log.book['e/'+e.name]?.[0]>=1));
+        const target=catalog.filter(e=>invest || !e.isSensitive);
+        assert.ok(target.every(e=>log.book['e/'+e.name]?.[0]>=1));
         assert.ok(log.coins>=0 && log.stock.flat().every(n=>n>=0));
         assert.ok(Buffer.byteLength(JSON.stringify(log))<1024*1024);
         const again=await open({[key]:log},sample,catalog);
         await again.click('コレクション');
-        assert.equal(await again.call('seaProgress'),catalog.length+' / '+catalog.length);
+        assert.equal(await again.call('seaProgress'),target.length+' / '+catalog.length);
         await again.click('最後');
         assert.ok(again.draft().includes(playUrl));
         return {seed,castsPerDay,invest,days:day+1,...milestones,level:minEquipped(),firstNP:bonusTotal/10,trainingNP:spending/10};
@@ -1295,7 +1422,8 @@ async function simulate({catalog, tides, castsPerDay, seed, invest, setDate, cas
 test('simulate progression from a new save to a complete catalogue',async t=>{
   const path=process.env.NYAPOND_TEST_CATALOG;
   const catalog=path?JSON.parse(readFileSync(path,'utf8')).emojis
-    :Array.from({length:14423},(_,i)=>({name:'fish_'+i}));
+    :[...sample.split('\n').slice(2).map(name=>({name})),{name:'rain_boots'},
+      ...Array.from({length:14414},(_,i)=>({name:'fish_'+i,isSensitive:i<281}))];
   const tides=path?JSON.parse(execFileSync('python3',['-B',fileURLToPath(new URL('simulation-tides.py',import.meta.url)),path],{encoding:'utf8'})):[sample];
   let now=firstDay;
   t.mock.method(Date,'now',()=>now);
@@ -1309,6 +1437,7 @@ test('simulate progression from a new save to a complete catalogue',async t=>{
         console.log('SIM',JSON.stringify(run));
         if (invest) {
           assert.ok(340<=run.days && run.days<=1827);
+          assert.ok(run.safe<=run.days && run.max<=run.days);
           assert.ok(run.sea<run.thousand && run.thousand<run.half && run.half<run.days);
           assert.ok(run.firstNP>0 && run.trainingNP>0);
         }
@@ -1318,7 +1447,7 @@ test('simulate progression from a new save to a complete catalogue',async t=>{
   }
   for (const control of report.filter(r=>!r.invest)) {
     const trained=report.find(r=>r.invest && r.seed===control.seed && r.castsPerDay===control.castsPerDay);
-    assert.ok(trained.days<control.days);
+    assert.ok(trained.safe<control.safe);
   }
 });
 
