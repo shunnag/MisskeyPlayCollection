@@ -3,6 +3,7 @@
 Misskey.io 向けの Play と、その制作に使うサポートスクリプトをまとめています。
 
 - [作品一覧](plays/) — 各作品の遊び方、AiScript ソース、Misskey.io で遊べるリンクを掲載します。
+- [釣りにゃぷ日誌](plays/nyanpuppu-fishing/) — にゃんぷっぷ〜、今日はなに釣る？　桜の桟橋から絵文字を釣り集める日誌です。[Misskey.ioで遊ぶ](https://misskey.io/play/auacf2ecfho301li)
 - [にゃんぷっぷ〜リバーシ](plays/nyanpuppu-reversi/) — Misskey.ioの5人のにゃんぷっぷ〜と対局できます。[思考エンジン「Sumire」の開発記事](plays/nyanpuppu-reversi/engine.md)
 - 「にゃんぷっぷーとあそぼう！」の原作が起動しないときは、遊んでいた端末に残っている育成データをフォーク版に引き継げます。[パソコンでの手順](plays/nyanpuppu/#パソコンでフォーク版に引き継ぐ) · [スマホでの手順](plays/nyanpuppu/#スマホでフォーク版に引き継ぐ)
 - [サポートスクリプト](scripts/) — 素材の変換や動作確認など、開発時に使うツールを置きます。

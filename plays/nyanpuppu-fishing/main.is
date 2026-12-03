@@ -1,0 +1,932 @@
+/// @ 1.2.1
+let gameTitle = "釣りにゃぷ日誌"
+let saveKey = "nyapond-logbook-v2"
+let feedKey = "nyapond-water-v1"
+let owner = "shunnag_sub"
+let pageName = "nyanpuppu-fishing-tide"
+let zones = ["長靴の桟橋", "ひげの浅瀬", "プリンの入り江", "ラムネの淵", "星あかりの沖"]
+let thresholds = [0, 1, 5, 10, 15]
+let prizes = [1, 4, 11, 24, 52]
+let firstPrizes = [0, 5, 12, 22, 36]
+let failures = [44, 31, 19, 10, 4, 2, 1]
+let gear = [
+  {name: "腕力", icon: "🐾", items: ["片手もち", "両手もち", "ねこ踏ん張り", "肉球ぐいっ", "にゃぷ怪力"], costs: [6, 45, 280, 1600]}
+  {name: "釣り竿", icon: "🎣", items: ["竹ざお", "柳ののべ竿", "カワセミ竿", "リムジン磯竿", "天の川ロッド", "星渡りの竿", "銀河の大漁竿"], costs: [5, 65, 440, 2400, 6500, 36000], uses: [0, 60, 100, 175, 260, 360, 500], refills: [0, 4, 18, 60, 120, 230, 380]}
+  {name: "糸", icon: "🧵", items: ["たこ糸", "木綿の糸", "絹の糸", "月光テグス", "流星の組糸"], costs: [5, 32, 210, 1100], uses: [0, 50, 90, 160, 320], refills: [0, 3, 10, 34, 80]}
+  {name: "針", icon: "🪝", items: ["曲げクリップ", "銀の小針", "ひげ針", "三日月針", "星すくい針"], costs: [5, 38, 240, 1300], uses: [0, 50, 85, 150, 280], refills: [0, 3, 12, 30, 75]}
+  {name: "餌", icon: "🍮", items: ["からっぽ", "パンくず", "煮干し", "焼きプリン", "星砂こんぺい糖"], costs: [3, 28, 180, 950], uses: [0, 10, 10, 10, 10], refills: [0, 3, 8, 16, 26]}
+]
+// Pageを読めない初回も、全水域に実在する魚影がある。
+let homePools = [
+  ["blobcat", "blobcatuwu", "blobcataww", "blobcatboopblush"]
+  ["fugu", "crab", "eel", "sacabambaspis"]
+  ["blobpudding", "blobpudding_happy", "blobcappa_happybirthday"]
+  ["taiyaki", "ajifly", "chikuwa", "sijimi"]
+  ["sakura", "clover", "ohana_nemophila", "asagao_cyan"]
+  ["flyingdisc", "pepper_mill", "teruterubouzu", "silver_ingot"]
+  ["blobcat_fishing", "blobcat_swim", "meowblush", "meowflower"]
+  ["ai_wave", "smiling_ai", "murakamisan_parasol", "murakamisan_spin"]
+]
+let legends = [
+  {icon: ":murakamisan_shock:", title: "桟橋の向こうで悲鳴", text: "村上さんのスカートを釣っちゃった！", min: 0}
+  {icon: ":meow_kaminari_kowai:", title: "空にアタリ", text: "電線に引っ掛けちゃった！", min: 0}
+  {icon: ":rv_blobcat_limousine:", title: "走る大物", text: "にゃぷリムジンのワイパーに着水。", min: 0}
+  {icon: ":blobcat_otyanome:", title: "茶柱一本", text: "お隣の湯のみでウキが直立。", min: 0}
+  {icon: ":nyannpuppudding:", title: "カラメルの海", text: "夜市のプリンに針がぷすり。", min: 1}
+  {icon: ":blobcatthinking:", title: "待ったにゃ", text: "針先で黒石を返したら、Sumireに角を取られた。", min: 2}
+  {icon: ":ai_wave:", title: "配送先ちがい", text: "藍ちゃんがウキをキャッチ。「配送先はこちらですか？」", min: 3}
+  {icon: ":blobcat_king:", title: "王さまのお達し", text: "王冠のてっぺんに糸が結ばれた。", min: 4}
+]
+let bookTabs = ["絵文字", "珍事件"]
+var pools = homePools
+var busy = false
+var result = ""
+var lastTags = ""
+var lastBoast = ""
+var school = null
+var fishIndex = 0
+var notice = ""
+var tab = 0
+var leaf = 0
+var rack = 4
+var viewing = 0
+var selected = 0
+var shelf = []
+
+@fresh() {
+  let old = Mk:load("nyapond-logbook-v1")
+  let state = {coins: 0, turns: 0, owned: [0,0,0,0,0], worn: [0,0,0,0,0], stock: [[],[],[],[],[]], book: {}, events: {}, day: -1, visits: 0, shoalWeek: -1}
+  if Core:type(old) == "obj" && Core:type(old.owned) == "arr" {
+    state.coins = old.coins
+    state.turns = old.turns
+    state.owned = old.owned
+    state.worn = old.worn
+  }
+  for let slot, 5 {
+    if slot > 0 {
+      state.stock[slot] = gear[slot].uses.map(@(uses, tier){ if tier <= state.owned[slot] { uses } else { 0 } })
+    }
+  }
+  return state
+}
+let loaded = Mk:load(saveKey)
+var log = if Core:type(loaded) == "obj" { loaded } else { fresh() }
+let baitSlot = 4
+let levelCap = 100
+let unlockLevel = 50
+// 累計額は0.1 NP単位。まとめて育てても1回ずつと同じ価格になる。
+let trainingCosts = [0]
+for let i, levelCap - 1 {
+  let level = i + 1
+  let advanced = Math:max(0, level - 44)
+  trainingCosts.push(trainingCosts[i] + 1 + Math:floor(i / 8) + 2 * advanced * advanced)
+}
+@save() { Mk:save(saveKey, log) }
+if Core:type(log.levels) != "arr" {
+  log.levels = gear.slice(0, baitSlot).map(@(g){ g.items.map(@(item){ 1 }) })
+} elif log.levels.len > baitSlot {
+  // 旧版の餌に使った育成費を返し、払い戻しと餌のレベル欄の削除を一緒に保存する。
+  each let level, log.levels[baitSlot] {
+    for let i, level - 1 {
+      let from = i + 1
+      log.coins += 3 + 3 * from + Math:floor(from * from / 3)
+    }
+  }
+  log.levels = log.levels.slice(0, baitSlot)
+  save()
+}
+@japanDay() { Math:floor((Date:now() + 32400000) / 86400000) }
+@week(day) { Math:floor((day + 3) / 7) }
+let seasonalGifts = [":blobcat_snowman:", ":meowblush:", ":ohana_tulip:", ":sakura:", ":clover:", ":rain_boots:", ":asagao_cyan:", ":blobcat_swim:", ":asagao_violet:", ":blobcappa_pumpkin:", ":maple_cookie:", ":ablobcatsnowjoy:"]
+@repairTackle() {
+  notice = ""
+  for let i, 3 {
+    let slot = i + 1
+    for let j, log.owned[slot] {
+      let tier = j + 1
+      let life = gear[slot].uses[tier]
+      // 同じ品物の残り使用回数には予備も含む。端数の一本を直し、使い切った品は一本に戻す。
+      let copies = Math:max(1, Math:ceil(log.stock[slot][tier] / life))
+      log.stock[slot][tier] = copies * life
+    }
+  }
+}
+@checkIn() {
+  let day = japanDay()
+  if day <= log.day { return null }
+  log.day = day
+  log.visits += 1
+  let weekly = log.visits % 7 == 0
+  // owned は装備中の品や在庫数とは別に残る、これまでに入手した最高段階。
+  if log.owned[4] == 0 { log.owned[4] = 1 }
+  let bait = log.owned[4]
+  let amount = if weekly { 20 } else { 10 }
+  log.stock[4][bait] += amount
+  let coins = if weekly { 50 * (1 + log.owned[1]) } else { 0 }
+  log.coins += coins
+  let extra = if coins > 0 { `　🪙 +{points(coins)}` } else { "" }
+  let month = Date:to_iso_str(Date:now(), 540).slice(5, 7).to_num()
+  let reward = `**{gear[4].items[bait]} ×{amount}**{extra}`
+  let present = seasonalGifts[month - 1]
+  var message = `$[tada $[x2 {present}]]{Str:lf}{reward}`
+  if weekly {
+    repairTackle()
+    message = `$[tada $[x2 :syuilo_mama:]]{Str:lf}**しゅいろママが道具を直してくれた！**{Str:lf}竿・糸・針の耐久が全回復！{Str:lf}{reward}`
+  }
+  save()
+  let host = if weekly { ":syuilo_mama:" } else { ":blobcat_happy:" }
+  frame([plate(if weekly { 6 } else { 0 }, `$[position.y=-1.6 $[x2 {host}]]　🎁　{present}`)])
+  Mk:dialog("ログインボーナス", message, "success")
+}
+@zone() {
+  let power = log.worn.reduce(@(sum, n){sum + n}, 0)
+  return thresholds.filter(@(n){n <= power}).len - 1
+}
+@points(n) { `{Math:floor(n / 10)}.{n % 10}` }
+// 万分率。腕・竿・糸・針の各1レベルで0.10ポイント上がる。
+@priorityRate(equipped) {
+  let gainedLevels = log.levels.reduce(@(sum, row, slot){ sum + row[equipped[slot]] - 1 }, 0)
+  return 2000 + 1000 * equipped[3] + 10 * gainedLevels
+}
+@seaKey(name) { `e/{name}` }
+@safeName(value) {
+  if value.len < 1 || value.len > 100 { return false }
+  let chars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_"
+  return value.to_arr().every(@(c){ chars.incl(c) })
+}
+@decodeFeed(raw) {
+  if Core:type(raw) != "str" || raw.len > 14500 { return null }
+  let lines = raw.split(Str:lf)
+  if lines.len != 10 || lines[0] != "NYAPOND/1" { return null }
+  let date = lines[1]
+  if date.len != 10 || date.pick(4) != "-" || date.pick(7) != "-" { return null }
+  if !date.replace("-", "").to_arr().every(@(c){ "0123456789".incl(c) }) { return null }
+  let banks = []
+  for let i, 8 {
+    let names = lines[i + 2].split(" ")
+    if names.len < 1 || names.len > 30 || !names.every(safeName) { return null }
+    banks.push(names)
+  }
+  return {date: date, banks: banks}
+}
+@readTide() {
+  let page = Mk:api("pages/show", {username: owner, name: pageName})
+  var raw = null
+  if Core:type(page) == "obj" && Core:type(page.content) == "arr" && page.content.len >= 2 {
+    let block = page.content[1]
+    if Core:type(block) == "obj" && block.type == "text" { raw = block.text }
+  }
+  var feed = decodeFeed(raw)
+  if feed != null {
+    Mk:save(feedKey, raw)
+  } else {
+    feed = decodeFeed(Mk:load(feedKey))
+  }
+  if feed != null { pools = feed.banks }
+}
+
+// API は aliases の配列、Play のホストは JSON 文字列も渡す。
+var registry = []
+var indexed = false
+let metadata = {}
+var remaining = []
+var seaSlots = {}
+var seaReady = false
+@catalogue() {
+  if indexed { return true }
+  registry = CUSTOM_EMOJIS
+  if registry.len == 0 {
+    let response = Mk:api("emojis", {})
+    if Core:type(response) != "obj" || Core:type(response.emojis) != "arr" || response.emojis.len == 0 { return false }
+    registry = response.emojis
+  }
+  for let part, Math:ceil(registry.len / 256) {
+    let start = part * 256
+    registry.slice(start, start + 256).map(@(item){ Obj:set(metadata, seaKey(item.name), item) })
+  }
+  indexed = true
+  return true
+}
+@tags(name) {
+  let item = if catalogue() { Obj:get(metadata, seaKey(name)) } else { null }
+  if item != null {
+    let raw = if Core:type(item.aliases) == "str" { Json:parse(item.aliases) } else { item.aliases }
+    if Core:type(raw) == "arr" {
+      let words = raw.filter(@(word){ Core:type(word) == "str" && word.trim() != "" })
+      if words.len > 0 { return `タグ：{words.join(", ")}` }
+    }
+  }
+  return `ショートコード：:{name}:`
+}
+@prepareSea() {
+  if seaReady { return true }
+  if !catalogue() { return false }
+  for let part, Math:ceil(registry.len / 256) {
+    let start = part * 256
+    let names = registry.slice(start, start + 256).flat_map(@(emoji){
+      if Obj:has(log.book, seaKey(emoji.name)) { [] } else { emoji.name }
+    })
+    let base = remaining.len
+    names.map(@(name, i){ Obj:set(seaSlots, seaKey(name), base + i) })
+    remaining = remaining.concat(names)
+  }
+  seaReady = true
+  return true
+}
+@takeName(name) {
+  let key = seaKey(name)
+  let i = Obj:get(seaSlots, key)
+  if i == null { return null }
+  let last = remaining.pop()
+  if i < remaining.len {
+    remaining[i] = last
+    Obj:set(seaSlots, seaKey(last), i)
+  }
+  Obj:set(seaSlots, key, null)
+}
+@oceanHaul(draw, rod) {
+  if !prepareSea() { return {section: -1} }
+  let tideWeek = week(japanDay())
+  let schoolDay = tideWeek > log.shoalWeek
+  let limit = if schoolDay { if rod == 5 { 8 } else { 32 } } else { 1 }
+  let names = []
+  let sizes = []
+  if remaining.len > 0 && (schoolDay || draw(1, 10000) <= priorityRate(log.worn)) {
+    for Math:min(limit, remaining.len) {
+      let name = remaining[draw(0, remaining.len - 1)]
+      takeName(name)
+      names.push(name)
+    }
+  } else {
+    let name = registry[draw(0, registry.len - 1)].name
+    names.push(name)
+    takeName(name)
+  }
+  for names.len { sizes.push(draw(18, 68 + log.worn[2] * 15)) }
+  return {section: 4, tideWeek: tideWeek, names: names, sizes: sizes, pay: 52 + 4 * log.worn[0] + 2 * names.len}
+}
+@seaProgress() { `{registry.len - remaining.len} / {registry.len}` }
+
+@roll(method, draw) {
+  let z = zone()
+  let rod = log.worn[1]
+  if method == 1 && log.turns > 0 && draw(1, 100) <= failures[rod] {
+    let available = legends.filter(@(event){ event.min <= z })
+    let i = draw(0, available.len - 1)
+    let event = available[i]
+    return {key: `E{i}`, section: 3, name: event.title, icon: event.icon, story: event.text, pay: 0, size: 0}
+  }
+  if log.turns == 0 || z == 0 || draw(1, 100) <= 18 - log.worn[4] * 4 {
+    return {section: 2, name: "rain_boots", icon: ":rain_boots:", story: "", pay: 1, size: 0}
+  }
+  if method == 1 && rod >= 5 {
+    return oceanHaul(draw, rod)
+  }
+  let bank = pools[(z - 1) * 2 + method]
+  var candidates = bank
+  if draw(1, 10000) <= priorityRate(log.worn) {
+    let missing = bank.filter(@(name){ !Obj:has(log.book, seaKey(name)) })
+    if missing.len > 0 { candidates = missing }
+  }
+  let name = candidates[draw(0, candidates.len - 1)]
+  let length = draw(4 + z * 2, 16 + z * 12 + log.worn[2] * 15)
+  let pay = prizes[z] + z * log.worn[0] + (if method == 1 { z * 2 } else { 0 })
+  return {section: method, name: name, icon: `:{name}:`, story: "", pay: pay, size: length}
+}
+@record(name, size) {
+  let key = seaKey(name)
+  let stats = Obj:get(log.book, key)
+  if stats == null {
+    Obj:set(log.book, key, [1, size])
+    return 1
+  }
+  stats[0] += 1
+  stats[1] = Math:max(stats[1], size)
+  return stats[0]
+}
+let wearSigns = [
+  {faint: "がミシッと鳴ったにゃ……", urgent: "の竿先にひびが……！", broken: "がぽきっ！"}
+  {faint: "が毛羽立ってきたにゃ……", urgent: "、今にもちぎれそう！", broken: "がぷつん！"}
+  {faint: "の先が丸くなってきたにゃ……", urgent: "がぐにゃっと曲がってるにゃ！", broken: "がぽきっと折れた！"}
+]
+@useTackle() {
+  let messages = []
+  for let i, 4 {
+    let slot = i + 1
+    let tier = log.worn[slot]
+    if tier > 0 {
+      log.stock[slot][tier] -= 1
+      let left = log.stock[slot][tier]
+      let name = gear[slot].items[tier]
+      if left == 0 { log.worn[slot] = 0 }
+      if slot == baitSlot {
+        if left == 0 { messages.push(`{name}を使い切った`) }
+      } else {
+        // 旧版の予備を含む残量から、装備している一つぶんの傷みを読む。
+        let life = left % gear[slot].uses[tier]
+        let sign = wearSigns[slot - 1]
+        if life == 0 {
+          let next = if left == 0 { gear[slot].items[0] } else { `予備の{name}` }
+          messages.push(`:blobcat_shocking:　{name}{sign.broken}　{next}に替えた。`)
+        } elif life <= 2 {
+          messages.push(`:blobcat_shocking:　{name}{sign.urgent}`)
+        } elif life <= 5 {
+          messages.push(`:blobcatthinking:　{name}{sign.faint}`)
+        }
+      }
+    }
+  }
+  notice = messages.join(Str:lf)
+}
+@pickFish(index) {
+  fishIndex = index
+  let name = school.names[index]
+  lastTags = tags(name)
+  lastBoast = `星海で {school.names.len}種の群れ！　:{name}: {school.sizes[index]} cm`
+}
+@catchCall(haul) {
+  if haul.section == 3 { return "あれれっ！？" }
+  if haul.section == 2 { return "長靴、釣れたにゃ！" }
+  if haul.section == 4 && haul.names.len > 1 { return "大漁だにゃ〜！" }
+  return "釣れたにゃ〜！"
+}
+@land(haul) {
+  school = null
+  lastTags = ""
+  lastBoast = ""
+  if haul.section == -1 { notice = ""; result = ":blobcat_binoculars:　星海の目録を取得できません"; return null }
+  var discoveries = 0
+  if haul.section == 4 {
+    for let i, haul.names.len {
+      if record(haul.names[i], haul.sizes[i]) == 1 { discoveries += 1 }
+    }
+    log.shoalWeek = Math:max(log.shoalWeek, haul.tideWeek)
+    let faces = haul.names.slice(0, 4).map(@(name){ `:{name}:` }).join("　")
+    let mark = if remaining.len == 0 { "✦ コンプリート" } elif discoveries > 0 { "✦ NEW" } else { "" }
+    let size = if haul.names.len > 1 { `大漁 ×{haul.names.len}` } else { `{haul.sizes[0]} cm` }
+    result = `**{catchCall(haul)}**　{faces}{Str:lf}{size}　{mark}　𖤐 {seaProgress()}　🪙 +{points(haul.pay)}`
+    if haul.names.len > 1 {
+      school = haul
+      pickFish(0)
+    } else {
+      lastTags = tags(haul.names[0])
+      lastBoast = `星海で釣れた！ {faces}　{size}`
+    }
+  } elif haul.section == 3 {
+    let count = Obj:get(log.events, haul.key)
+    Obj:set(log.events, haul.key, if count == null { 1 } else { count + 1 })
+    result = `$[x2 {haul.icon}]　{haul.story}`
+    lastBoast = `{haul.icon} {haul.story}`
+  } else {
+    let count = record(haul.name, haul.size)
+    if count == 1 && haul.section != 2 { discoveries = 1 }
+    if seaReady { takeName(haul.name) }
+    let mark = if count == 1 { "✦ NEW" } else { `×{count}` }
+    let size = if haul.section == 2 { "桟橋の長靴" } else { `{haul.size} cm` }
+    result = `**{catchCall(haul)}**　$[x2 {haul.icon}]{Str:lf}{size}　<small>{mark}　🪙 +{points(haul.pay)}</small>`
+    lastTags = tags(haul.name)
+    lastBoast = `{haul.icon} が釣れた！　{size}`
+  }
+  let bonus = discoveries * (if haul.section == 4 { 25 } else { firstPrizes[zone()] })
+  if bonus > 0 { result = `{result}{Str:lf}✧ 初発見 +{points(bonus)} NP` }
+  log.coins += haul.pay + bonus
+  useTackle()
+  log.turns += 1
+  save()
+}
+@boast(message) {
+  return Ui:C:postFormButton({text: "自慢する", rounded: true, form: {text: `{message}{Str:lf}#{gameTitle} {THIS_URL}`}})
+}
+@ink(s) { Ui:C:mfm({text: `<center>{s}</center>`}) }
+@buttons(rows) { Ui:C:buttons({buttons: rows}) }
+@btn(label, action, primary) { {text: label, onClick: action, primary: primary, rounded: true} }
+@frame(children) { Ui:render([Ui:C:container({align: "center", children: children})]) }
+@wallet() { `🪙 **{points(log.coins)}**` }
+
+// 春の波止場。空、雲、遠景、桜、木肌、波、浅瀬を水域に合わせて着彩する。
+let lake = [
+  "000000000000000000000000000000"
+  "005500000000011000000000000000"
+  "055660000000111100000000000000"
+  "556656500001111100000000022000"
+  "565566650000111100000002222200"
+  "655655665000011000000022222220"
+  "556665650000000000000000000000"
+  "565676500000000330000000033330"
+  "055776000000033333330003333333"
+  "000770000033333333333333333333"
+  "000770033333333344433333344443"
+  "444774444444444444444444444444"
+  "888778888888888888888888888888"
+  "9999999998888888aa888888888aa8"
+  "777777777788888888888aa8888888"
+  "879887988788888aa8888888885888"
+  "878887888788888888888888854458"
+  "8888888888888888888aa888884448"
+]
+let lakeColors = [
+  ["C3EAED","FFF1AF","F9FAE6","9CCFC2","6CAC92","F8BCCE","E895B8","94684E","72C5C3","DCAA78","B2E8D9"]
+  ["C8EDDD","FFEFAB","F8F9DA","ABD3A6","7EBA96","F8C1CC","ECA0BC","996F55","77CAB7","DEAF7E","C5EEE1"]
+  ["FFD5BB","FFF1A3","FFF1D9","D7AB9F","AC8593","FCBEC2","EB99A5","956652","E8A58A","EDBD81","FFDDAC"]
+  ["BFD5F0","FFF3CF","E6F0F5","A1BAD0","7D9EB8","DAC5ED","B6A9D6","766683","8EBBD4","CBAC9E","CBEAF1"]
+  ["35385C","FFF2AC","73709C","575983","484C75","A589B8","846B99","605478","656F9C","B9A2A6","ACB1D7"]
+  ["252C54","FFDF91","8981BE","4B528A","495078","AA93CD","917DAF","69597F","536C9F","B5A1B9","A0C2E0"]
+]
+let shopTiles = [
+  "000000000000000000000000000000"
+  "000000000111111111111000000000"
+  "000000001222222222222100000000"
+  "000001111111111111111111100000"
+  "000003332223332223332223300000"
+  "000033322233322233322233330000"
+  "000333222333222333222333333000"
+  "000433422433422433422433443000"
+  "000005666666666666666666500000"
+  "000005666666666666666666500000"
+  "000005666666666666666666500000"
+  "000005666666666666666666500000"
+  "000005777777777777777777500000"
+  "000001111111111111111111100000"
+  "000005885888588858885888500000"
+  "000005885888588858885888500000"
+]
+let shopColors = ["E9DCC6","9B6652","FFF1D2","EF9B9D","DB8584","A77D5D","FAEAC9","DEAB78","CC9C72"]
+@paint(tile, palette) {
+  let rows = []
+  let alphabet = "0123456789a"
+  for let y, Math:floor(tile.len / 2) {
+    let upper = tile[y * 2]
+    let lower = tile[y * 2 + 1]
+    var x = 0
+    let spans = []
+    while x < upper.len {
+      let a = upper.pick(x)
+      let b = lower.pick(x)
+      let from = x
+      x += 1
+      while x < upper.len && upper.pick(x) == a && lower.pick(x) == b { x += 1 }
+      let fill = ["▀"].repeat(x - from).join("")
+      spans.push(`$[bg.color={palette[alphabet.index_of(b)]} $[fg.color={palette[alphabet.index_of(a)]} {fill}]]`)
+    }
+    rows.push(`$[scale.x=1,y=1.6 {spans.join("")}]`)
+  }
+  return rows.join(Str:lf)
+}
+let landscapes = {}
+@backdrop(index) {
+  let key = `p{index}`
+  if !Obj:has(landscapes, key) {
+    let art = if index == 6 { paint(shopTiles, shopColors) } else { paint(lake, lakeColors[index]) }
+    Obj:set(landscapes, key, art)
+  }
+  return Obj:get(landscapes, key)
+}
+let waterside = [":fugu:", ":blobcat_swim:", ":blobpudding_happy:", ":clione:", ":meowflower:", ":rainbowshark:"]
+let flowers = [":sakura:", ":clover:", ":ohana_tulip:", ":asagao_cyan:", ":ohana_nemophila:", "🌙"]
+let shopCats = [":blobcat_abdominal:", ":blobcat_fishing:", ":blobcat_drawing:", ":blobcat_binoculars:", ":blobcat_cooking:"]
+let shelfProps = [":blobcatboopblush:", ":fugu:", ":silver_ingot:", ":crab:", ":taiyaki:"]
+@plate(index, actors) {
+  // 一枚のMFMに重ね、桟橋と人物を同じ座標系で描く。
+  let height = if index == 6 { -5.7 } else { -4.3 }
+  let front = `$[position.y={height} {actors}]`
+  return Ui:C:mfm({size: 0.85, text: `<center>{backdrop(index)}{Str:lf}{front}</center>`})
+}
+@scene(z, method, phase) {
+  let cat = if phase == 3 { "$[jump.speed=0.55s :blobcat_fishing:]" } else { ":blobcat_fishing:" }
+  let near = if phase == 0 { flowers[z] } else { "$[bounce.speed=0.65s 🔴]" }
+  let visitor = if phase == 3 { "$[jelly 💦]" } else { waterside[z] }
+  let water = if method == 1 && phase == 1 { `$[position.y=-1 $[rotate.deg=-25 ⌒　🔴]]　{visitor}` }
+    elif method == 1 && phase == 2 { `　　{visitor}　$[bounce.speed=0.6s 🔴]` }
+    elif phase == 1 { `$[position.y=-0.4 ┊]　　　{visitor}` }
+    else { `{near}　　　{visitor}` }
+  return plate(z, `$[position.y=-1.9 $[x2 {cat}]]　{water}`)
+}
+@reelIn(z, haul) {
+  let faces = if haul.section == 4 { haul.names.slice(0, 3).map(@(name){ `:{name}:` }) } else { [haul.icon] }
+  let surprise = haul.section == 3
+  let spray = if surprise { "💥" } else { "💦" }
+  let angler = "$[position.y=-1.9 $[x2 :blobcat_fishing:]]"
+  frame([plate(z, `{angler}　$[shake.speed=0.35s {spray}]$[bounce.speed=0.45s {faces[0]}]{spray}`)])
+  land(haul)
+  Core:sleep(200)
+  let cat = if surprise { ":blobcat_shocking:" } else { ":blobcat_kirakira:" }
+  let spark = if surprise { "⁉" } else { "✦" }
+  let prize = `$[position.y=-1.4 $[tada.speed=0.65s $[x2 {faces.join(" ")}]]]`
+  let landing = [
+    plate(z, `$[position.y=-1.9 $[jump.speed=0.55s $[x2 {cat}]]]　{spark}{prize}{spark}`)
+    ink(`$[tada.speed=0.7s **{catchCall(haul)}**]`)
+  ]
+  if notice != "" { landing.push(ink(`<small>{notice}</small>`)) }
+  frame(landing)
+  Core:sleep(970)
+}
+@seaRod() { log.worn[1] >= 5 }
+@title() {
+  if busy { return null }
+  checkIn()
+  let panel = [
+    plate(0, "$[position.y=-1.9 $[x2 :blobcat_fishing:]]　$[jelly.speed=3s :blobcat_swim:]　:sakura:")
+    ink(`$[font.serif **{gameTitle}**]{Str:lf}にゃんぷっぷ〜、今日はなに釣る？`)
+    buttons([btn("釣りをする", pond, true), btn("コレクション", openAlbum, false)])
+  ]
+  frame(panel)
+}
+@pond() {
+  if busy { return null }
+  checkIn()
+  let z = zone()
+  let place = if seaRod() { `{zones[z]}　✧ 星海` } else { zones[z] }
+  let available = gear.some(@(g, i){
+    if log.owned[i] < g.costs.len && nextItemReady(i) && g.costs[log.owned[i]] <= log.coins { return true }
+    if i == baitSlot { return false }
+    let level = log.levels[i][log.worn[i]]
+    return level < levelCap && trainingPrice(level, 1) <= log.coins
+  })
+  let bait = log.worn[4]
+  let panel = [
+    ink(`**{place}**　{wallet()}`)
+    scene(if seaRod() { 5 } else { z }, 0, 0)
+    buttons([btn("投げる", @(){ fish(1) }, false), btn("落とす", @(){ fish(0) }, true), btn(if available { "強化 ✦" } else { "強化" }, openShop, false)])
+  ]
+  if bait > 0 {
+    panel.push(ink(`<small>🍮 {gear[4].items[bait]} ×{log.stock[4][bait]}</small>`))
+  } else {
+    let spare = log.stock[4].map(@(amount, i){ if amount > 0 { i } else { 0 } }).reduce(@(a, b){ Math:max(a, b) }, 0)
+    if spare > 0 {
+      panel.push(buttons([btn(`{gear[4].items[spare]}をつける ×{log.stock[4][spare]}`, @(){
+        if !busy && log.stock[4][spare] > 0 { log.worn[4] = spare; save(); pond() }
+      }, false)]))
+    }
+  }
+  if result != "" {
+    panel.push(ink(result))
+    if notice != "" { panel.push(ink(`<small>{notice}</small>`)) }
+    if school != null {
+      panel.push(ink(`:{school.names[fishIndex]}:　{school.sizes[fishIndex]} cm　{fishIndex + 1}/{school.names.len}`))
+      let nav = []
+      if fishIndex > 0 { nav.push(btn("前の魚影", @(){ pickFish(fishIndex - 1); pond() }, false)) }
+      if fishIndex + 1 < school.names.len { nav.push(btn("次の魚影", @(){ pickFish(fishIndex + 1); pond() }, false)) }
+      panel.push(buttons(nav))
+    }
+    if lastTags != "" { panel.push(Ui:C:text({text: lastTags})) }
+    if lastBoast != "" { panel.push(boast(lastBoast)) }
+  }
+  panel.push(buttons([btn("コレクション", openAlbum, false), btn("タイトルへ", title, false)]))
+  frame(panel)
+}
+@fish(method) {
+  if busy { return null }
+  busy = true
+  checkIn()
+  let ocean = method == 1 && seaRod()
+  let z = if ocean { 5 } else { zone() }
+  for let i, 3 {
+    frame([scene(z, method, i + 1)])
+    Core:sleep([240, 320, 180][i])
+  }
+  let haul = roll(method, Math:rnd)
+  if haul.section == -1 { land(haul) } else { reelIn(z, haul) }
+  busy = false
+  pond()
+}
+@openShop() { setRack(rack) }
+@setRack(slot) {
+  rack = slot
+  viewing = log.worn[slot]
+  shop()
+}
+@choose(slot, tier) {
+  if busy || tier > log.owned[slot] { return null }
+  viewing = tier
+  if slot == 0 || tier == 0 || log.stock[slot][tier] > 0 {
+    log.worn[slot] = tier
+    save()
+  }
+  shop()
+}
+@nextItemReady(slot) {
+  return slot == baitSlot || log.levels[slot][log.owned[slot]] >= unlockLevel
+}
+@canRefill(slot, tier) {
+  return slot > 0 && tier > 0 && tier <= log.owned[slot] && (slot == baitSlot || log.stock[slot][tier] == 0)
+}
+@buy(slot, tier, unlock) {
+  if busy || tier < 1 || tier >= gear[slot].items.len { return null }
+  let g = gear[slot]
+  if unlock {
+    if tier != log.owned[slot] + 1 || !nextItemReady(slot) { return null }
+  } elif !canRefill(slot, tier) { return null }
+  let price = if unlock { g.costs[tier - 1] } else { g.refills[tier] }
+  if log.coins < price { return null }
+  log.coins -= price
+  if unlock { log.owned[slot] = tier }
+  if slot > 0 { log.stock[slot][tier] += g.uses[tier] }
+  log.worn[slot] = tier
+  rack = slot
+  viewing = tier
+  notice = ""
+  save()
+  shop()
+}
+@trainingPrice(level, count) {
+  return trainingCosts[level + count - 1] - trainingCosts[level - 1]
+}
+@train(slot, tier, level, count) {
+  if busy || slot >= baitSlot || tier > log.owned[slot] || count < 1 || count > 10 || level + count > levelCap { return null }
+  if log.levels[slot][tier] != level { return null }
+  let price = trainingPrice(level, count)
+  if log.coins < price { return null }
+  log.coins -= price
+  log.levels[slot][tier] = level + count
+  save()
+  shop()
+}
+@shop() {
+  if busy { return null }
+  checkIn()
+  let slot = rack
+  let g = gear[slot]
+  let n = log.owned[slot]
+  let worn = log.worn[slot]
+  let tier = viewing
+  let level = if slot == baitSlot { null } else { log.levels[slot][tier] }
+  let label = if level == null { g.items[tier] } else { `{g.items[tier]}　Lv.{level}/100` }
+  let detail = if slot == baitSlot { `{Str:lf}<small>食いつき {82 + tier * 4}%</small>` } elif slot == 1 && tier >= 5 { "　✧ 星海" } else { "" }
+  let status = if tier == 0 || slot == 0 { "" }
+    elif slot == baitSlot { `　残り {log.stock[slot][tier]}個` }
+    elif log.stock[slot][tier] == 0 { "　破損" } else { "" }
+  let options = []
+  for let i, n + 1 {
+    let choice = i
+    options.push(btn(g.items[choice], @(){ choose(slot, choice) }, choice == worn))
+  }
+  let panel = [
+    ink(`**道具屋**　{wallet()}`)
+    plate(6, `{shelfProps[slot]}　$[position.y=-1 $[x2 {shopCats[slot]}]]　{g.icon}`)
+    buttons(gear.map(@(item, i){ btn(item.name, @(){ setRack(i) }, i == slot) }))
+    buttons(options)
+    ink(`**{label}**{status}{detail}`)
+  ]
+  if level != null && level < levelCap {
+    let price = trainingPrice(level, 1)
+    panel.push(Ui:C:button({text: `Lv.{level + 1}に育てる　{points(price)} NP`, rounded: true, disabled: log.coins < price, onClick: @(){ train(slot, tier, level, 1) }}))
+    let batch = Math:min(10, levelCap - level)
+    if batch > 1 && log.coins >= trainingPrice(level, batch) {
+      panel.push(Ui:C:button({text: `Lv.{level + batch}まで育てる　{points(trainingPrice(level, batch))} NP`, rounded: true, onClick: @(){ train(slot, tier, level, batch) }}))
+    }
+  }
+  if canRefill(slot, tier) {
+    let price = g.refills[tier]
+    let label = if slot == baitSlot { "10個買う" } else { "買い直す" }
+    panel.push(Ui:C:button({text: `{label}　🪙 {points(price)}`, rounded: true, disabled: log.coins < price, onClick: @(){ buy(slot, tier, false) }}))
+  }
+  if n < g.costs.len {
+    let next = n + 1
+    let extra = if slot == 1 && next >= 5 { " ✧ 星海" } elif slot == 4 { " ×10" } else { "" }
+    if nextItemReady(slot) {
+      panel.push(Ui:C:button({text: `＋ {g.items[next]}{extra}　🪙 {points(g.costs[n])}`, primary: true, rounded: true, disabled: log.coins < g.costs[n], onClick: @(){ buy(slot, next, true) }}))
+    } else {
+      panel.push(ink(`<small>🔒 {g.items[next]}　·　{g.items[n]} Lv.{unlockLevel}で入荷</small>`))
+    }
+  }
+  let z = zone()
+  let power = log.worn.reduce(@(sum, lv){sum + lv}, 0)
+  let nextWater = if z < 4 { ` → {zones[z + 1]} {power}/{thresholds[z + 1]}` } else { "" }
+  panel.push(ink(`<small>{flowers[z]} {zones[z]}{nextWater}</small>`))
+  panel.push(buttons([btn("釣り場へ", pond, false)]))
+  frame(panel)
+}
+let bookCovers = [":ablobcat_reading:", ":blobcat_shocking:"]
+let bookStamps = [":clover:", ":murakamisan_shock:"]
+let pageSize = 12
+var albumProgress = ""
+@collectionProgress() {
+  if shelf.len == 0 { return "0種" }
+  var found = shelf.len
+  var total = legends.len
+  if tab == 0 {
+    if !catalogue() { return `絵文字の記録　{found}種` }
+    total = registry.len
+    found = if seaReady { total - remaining.len } else { shelf.filter(@(key){ Obj:has(metadata, key) }).len }
+  }
+  let value = Math:round(found * 100000 / total) / 1000
+  let rate = if found > 0 && value == 0 { "0.001%未満" }
+    elif found < total && value == 100 { "99.999%超" } else { `{value}%` }
+  return `{bookTabs[tab]}収集率　{found} / {total}種（{rate}）`
+}
+@openAlbum() { showTab(tab) }
+@showTab(index) {
+  if busy { return null }
+  busy = true
+  checkIn()
+  tab = index
+  leaf = 0
+  selected = 0
+  if tab == 0 && log.owned[1] >= 5 && !seaReady {
+    frame([ink("$[x2 :ablobcat_reading:]　$[spin.speed=2s ✧]")])
+    prepareSea()
+  }
+  shelf = Obj:keys(if tab == 0 { log.book } else { log.events })
+  shelf.reverse()
+  albumProgress = collectionProgress()
+  busy = false
+  album()
+}
+@specimen(i) {
+  let key = shelf[i]
+  if tab == 1 {
+    let event = legends[key.slice(1, key.len).to_num()]
+    return {label: event.title, icon: event.icon, count: Obj:get(log.events, key), best: 0}
+  }
+  let name = key.slice(2, key.len)
+  let stats = Obj:get(log.book, key)
+  return {name: name, label: if name == "rain_boots" { "桟橋の長靴" } else { "" }, icon: `:{name}:`, count: stats[0], best: stats[1]}
+}
+@flipLeaf(n) { leaf = n; selected = 0; album() }
+@album() {
+  let pages = Math:max(1, Math:ceil(shelf.len / pageSize))
+  let page = []
+  let start = leaf * pageSize
+  for let i, Math:min(pageSize, shelf.len - start) { page.push(specimen(start + i)) }
+  let panel = [
+    ink(`{bookStamps[tab]}　$[x2 {bookCovers[tab]}]　{bookStamps[tab]}{Str:lf}$[font.serif **にゃぷの採集帳**]`)
+    buttons(bookTabs.map(@(label, i){ btn(label, @(){ showTab(i) }, tab == i) }))
+  ]
+  if page.len > 0 {
+    let rows = []
+    for let row, Math:ceil(page.len / 4) {
+      let stickers = []
+      for let col, Math:min(4, page.len - row * 4) {
+        let i = row * 4 + col
+        let face = `$[x2 {page[i].icon}]`
+        let sticker = if i == selected { `$[bg.color=F7DBE5 {face}$[fg.color=783552 ✓]]` } else { face }
+        stickers.push(`$[clickable.ev=s{i} {sticker}]`)
+      }
+      rows.push(stickers.join("　"))
+    }
+    panel.push(Ui:C:mfm({text: `<center>{rows.join(Str:lf)}</center>`, onClickEv: @(ev){
+      let i = ev.slice(1, ev.len).to_num()
+      if ev.starts_with("s") && i != null && i >= 0 && i < page.len { selected = i; album() }
+    }}))
+    let item = page[selected]
+    let size = if item.best > 0 { `　最大 {item.best} cm` } else { "" }
+    let caption = if item.label == "" { "" } else { `{item.label}　` }
+    panel.push(ink(`$[x3 {item.icon}]{Str:lf}{caption}×{item.count}{size}`))
+    if tab == 0 { panel.push(Ui:C:text({text: tags(item.name)})) }
+    panel.push(boast(`わたしの採集帳　{item.icon}　{caption}×{item.count}{size}{Str:lf}{albumProgress}`))
+  } else {
+    panel.push(ink(`$[fg.color=BAB2C1 ･　･　･]　:blobcat_lookingyou:　$[fg.color=BAB2C1 ･　･　･]`))
+  }
+  if tab == 0 && shelf.len > 0 {
+    let marks = [10, 100, 500, 1000, 3000, 7000, 10000]
+    let badges = [":blobcat_fishing:", ":fugu:", ":taiyaki:", ":blobcat_swim:", ":clione:", ":meowflower:", ":meteor_falling:", ":blobcat_king:"]
+    let rank = marks.filter(@(n){ n <= shelf.len }).len
+    let goal = if rank < marks.len { `　次の印 {marks[rank]}種` } else { "" }
+    panel.push(ink(`{badges[rank]}　採集印 {rank + 1}{goal}`))
+  }
+  let number = if pages > 1 { `　{leaf + 1} / {pages}` } else { "" }
+  panel.push(ink(`<small>{albumProgress}{number}</small>`))
+  if pages > 1 {
+    let nav = []
+    if leaf > 1 { nav.push(btn("最初", @(){ flipLeaf(0) }, false)) }
+    if leaf > 0 { nav.push(btn("前の頁", @(){ flipLeaf(leaf - 1) }, false)) }
+    if leaf < pages - 1 { nav.push(btn("次の頁", @(){ flipLeaf(leaf + 1) }, false)) }
+    if leaf < pages - 2 { nav.push(btn("最後", @(){ flipLeaf(pages - 1) }, false)) }
+    panel.push(buttons(nav))
+    if pages > 8 {
+      panel.push(Ui:C:select({label: "頁を選ぶ", default: `{Math:floor(leaf / 16) * 16}`, items: Core:range(0, Math:ceil(pages / 16) - 1).map(@(n){
+        {text: `{n * 16 + 1}〜{Math:min(pages, n * 16 + 16)}`, value: `{n * 16}`}
+      }), onChange: @(v){ flipLeaf(v.to_num()) }}))
+    }
+  }
+  panel.push(buttons([btn("釣り場へ", pond, true), btn("タイトルへ", title, false), btn("バックアップ・復元", backupMenu, false)]))
+  frame(panel)
+}
+
+// NYAF1 の辞書とフィールド順は固定。名前は目録の番号に変換せず、引退した絵文字も採集順に残す。
+let backupWords = [
+  ['],"e/', "!"], ['{"e/', "@"], ['":[1,', "~"], ['":[', "|"],
+  ["blobcat", "#"], ["murakamisan", "$"], ["meow", "%"], ["blob", "^"], ["petthe", "&"],
+  ["[1,1,1,1,1]", "+"], ["[0,0,0,0,0]", "*"]
+]
+@mirrorCode(text) {
+  let chars = text.split("")
+  chars.reverse()
+  return chars.join("")
+}
+@codeCheck(body) {
+  let rng = Math:gen_rng(body, {algorithm: "chacha20"})
+  return rng(0, 4294967295).to_hex()
+}
+@packLog(state) {
+  var body = Json:stringify([state.coins, state.turns, state.owned, state.worn, state.stock, state.levels, state.day, state.visits, state.shoalWeek, state.events, state.book])
+  each let word, backupWords { body = body.replace(word[0], word[1]) }
+  body = mirrorCode(body)
+  return `NYAF1.{codeCheck(body)}.{body}`
+}
+@whole(n, low, high) {
+  return Core:type(n) == "num" && n >= low && n <= high && n == Math:floor(n)
+}
+@rows(value, n) { Core:type(value) == "arr" && value.len == n }
+@validLog(s) {
+  let maxInt = 9007199254740991
+  if !whole(s.coins, 0, maxInt) || !whole(s.turns, 0, maxInt) || !whole(s.visits, 0, maxInt) { return false }
+  if !whole(s.day, -1, maxInt) || !whole(s.shoalWeek, -1, maxInt) { return false }
+  if !rows(s.owned, gear.len) || !rows(s.worn, gear.len) || !rows(s.stock, gear.len) || !rows(s.levels, baitSlot) { return false }
+  for let slot, gear.len {
+    let n = gear[slot].items.len
+    if !whole(s.owned[slot], 0, n - 1) || !whole(s.worn[slot], 0, s.owned[slot]) { return false }
+    if !rows(s.stock[slot], if slot == 0 { 0 } else { n }) { return false }
+    for let tier, s.stock[slot].len {
+      let cap = if tier > s.owned[slot] || tier == 0 { 0 } else { maxInt }
+      if !whole(s.stock[slot][tier], 0, cap) { return false }
+    }
+    if slot > 0 && s.worn[slot] > 0 && s.stock[slot][s.worn[slot]] == 0 { return false }
+    if slot < baitSlot && (!rows(s.levels[slot], n) || !s.levels[slot].every(@(v){ whole(v, 1, levelCap) })) { return false }
+  }
+  if Core:type(s.events) != "obj" || Core:type(s.book) != "obj" { return false }
+  let eventKeys = legends.map(@(_, i){ `E{i}` })
+  if !Obj:kvs(s.events).every(@(pair){ eventKeys.incl(pair[0]) && whole(pair[1], 1, maxInt) }) { return false }
+  let keys = Obj:keys(s.book)
+  var letters = keys.join("")
+  each let c, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_/".split("") { letters = letters.replace(c, "") }
+  if letters != "" { return false }
+  for let block, Math:ceil(keys.len / 128) {
+    let start = block * 128
+    let checked = keys.slice(start, start + 128).map(@(key){
+      let pair = Obj:get(s.book, key)
+      return key.starts_with("e/") && key != "e/" && key.split("/").len == 2 && rows(pair, 2) && whole(pair[0], 1, maxInt) && whole(pair[1], 0, maxInt)
+    })
+    if checked.incl(false) { return false }
+  }
+  return true
+}
+@unpackLog(text) {
+  if Core:type(text) != "str" || text.charcode_at(8388608) != null { return null }
+  let parts = text.trim().replace(Str:lf, "").replace(Str:from_codepoint(13), "").split(".")
+  if parts.len != 3 || parts[0] != "NYAF1" || parts[2] == "" { return null }
+  if codeCheck(parts[2]) != parts[1] { return null }
+  var body = mirrorCode(parts[2])
+  for let i, backupWords.len {
+    let word = backupWords[backupWords.len - 1 - i]
+    body = body.replace(word[1], word[0])
+  }
+  let v = Json:parse(body)
+  if !rows(v, 11) { return null }
+  let s = {coins: v[0], turns: v[1], owned: v[2], worn: v[3], stock: v[4], levels: v[5], day: v[6], visits: v[7], shoalWeek: v[8], events: v[9], book: v[10]}
+  return if validLog(s) { s } else { null }
+}
+let backupCover = "$[x2 :ablobcat_reading:]　**採集帳のバックアップ**"
+@backupMenu() {
+  if busy { return null }
+  frame([ink(backupCover), buttons([btn("コードを書き出す", exportLog, true), btn("コードから復元", importLog, false)]), buttons([btn("採集帳へ", album, false)])])
+}
+@exportLog() {
+  if busy { return null }
+  busy = true
+  let code = packLog(log)
+  frame([ink(backupCover), Ui:C:textarea({label: "コピーして保管するコード", default: code}), buttons([btn("採集帳へ", album, true)])])
+  busy = false
+}
+@importLog() {
+  if busy { return null }
+  var input = ""
+  var active = true
+  frame([ink(backupCover), Ui:C:textarea({label: "バックアップコードを貼り付け", onInput: @(text){ input = text }}), buttons([
+    btn("内容を確認", @(){
+      if busy || !active { return null }
+      busy = true
+      let next = unpackLog(input)
+      if next == null {
+        Mk:dialog("コードを読み取れなかったにゃ", `{gameTitle}のコードを先頭から最後まで貼り付けてね。`, "error")
+      } else {
+        let summary = `🎣 {next.turns}投　·　絵文字 {Obj:keys(next.book).len}種　·　{points(next.coins)} NP`
+        if Mk:confirm("この記録で上書きする？", `{summary}{Str:lf}今の日誌をこの記録で置き換えます。`, "warning") {
+          Mk:save(saveKey, next)
+          if Json:stringify(Mk:load(saveKey)) == Json:stringify(next) {
+            active = false
+            log = next
+            seaReady = false
+            remaining = []
+            seaSlots = {}
+            result = ""
+            lastTags = ""
+            lastBoast = ""
+            notice = ""
+            school = null
+            fishIndex = 0
+            Mk:dialog("復元できたにゃ！", `:blobcat_happy:　{summary}`, "success")
+            busy = false
+            showTab(0)
+            return null
+          }
+          Mk:dialog("保存できなかったにゃ", "このブラウザーの空き容量を確認してね。", "error")
+        }
+      }
+      busy = false
+    }, true),
+    btn("採集帳へ", @(){ if !busy { active = false; album() } }, false)
+  ])])
+}
+title()
+readTide()

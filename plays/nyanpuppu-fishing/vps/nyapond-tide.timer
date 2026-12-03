@@ -1,0 +1,10 @@
+[Unit]
+Description=Refresh the Nyapond tide shortly after midnight JST and retry hourly
+
+[Timer]
+OnCalendar=*-*-* *:08:00 Asia/Tokyo
+Persistent=true
+Unit=nyapond-tide.service
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,14 @@
+[Unit]
+Description=Publish the daily emoji tide for Nyapond
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+DynamicUser=yes
+LoadCredential=misskey-token:/etc/nyapond-tide/misskey-token
+ExecStart=/usr/bin/python3 -B /opt/nyapond-tide/tide.py
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes

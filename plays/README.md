@@ -1,5 +1,7 @@
 # 作品一覧
 
+- [釣りにゃぷ日誌](nyanpuppu-fishing/) — にゃんぷっぷ〜と絵文字を釣り集め、釣果と珍事件を採集帳に記録します。[Misskey.ioで遊ぶ](https://misskey.io/play/auacf2ecfho301li)
+
 - [にゃんぷっぷ〜リバーシ](nyanpuppu-reversi/) — はてなから王さままで、5人のにゃんぷっぷ〜に挑む8×8リバーシ。[思考エンジン「Sumire」の開発記事](nyanpuppu-reversi/engine.md)
 
 - [今日は何日？](endless-august/) — 今日の日付を表示します。[Misskey.ioで遊ぶ](https://misskey.io/play/au8w9p5m3vsj02ho)

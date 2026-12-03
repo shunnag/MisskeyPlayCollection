@@ -1,0 +1,14 @@
+{
+  "name": "nyapond-tests",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test pond.test.mjs"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "devDependencies": {
+    "@syuilo/aiscript": "1.2.1"
+  }
+}
