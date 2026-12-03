@@ -85,6 +85,14 @@ let legends = [
   {icon: ":blobcappa_job_sushi:", title: "お皿はお戻しください", text: "マグロを釣り上げた！　シャリがついてる。向こう岸のかっぱ寿司職人と目が合った。", min: 2}
   {icon: ":zidouhanbaiki:", title: "そっちのアタリ", text: "投げたオモリが自販機のボタンに命中。ガコン。おしるこ。……もう一本あたった。", min: 3}
   {icon: ":blobccatmeow_nagareboshi:", title: "願いごとはお早めに", text: "流れ星がかかった！　「大漁、大漁、たいりょ……」ぶちっ。", min: 4}
+  {icon: ":blobcats_drive:", title: "本日の一等賞", text: "釣り糸をぴんと張ったら、GPでおなじみのにゃぷかーがゴール！　ウキを付けたままウイニングランに行っちゃった。", min: 0}
+  {icon: ":mochitakochan_shiranpuri:", title: "受領印", text: "餌だけ消えて、採集帳には吸盤の跡。隣のもちたこちゃん、さっきから絶対にこっちを向かない。", min: 1, needsBait: true}
+  {icon: ":shiki_iine_to_renote_doujioshi:", title: "ウキのリノート", text: "対岸のしきちゃんが、ウキにいいねとRNを同時押し。手元のバケツにウキとハートがひとつずつ、ぽちゃん。", min: 1}
+  {icon: ":murakamisan_hai:", title: "五時の点呼", text: "水中マイクを釣っちゃった。「村上さーん」「はーい！」。試しにもう一度。「はーい！」。毎回ちゃんと応えてくれる。", min: 1}
+  {icon: ":rv_blobcat_telephone:", title: "糸電話", text: "竿先がプルルル。「お魚さんいますかにゃ」「少々お待ちください」。糸の向こうで保留音が流れはじめた。", min: 2}
+  {icon: ":blobcat_wind_chime:", title: "風待ちの竿", text: "巻くたびに、にゃんぷっぷ〜の風鈴がちりん。短冊には「もう少し揺らしてにゃ」。……もう一回だけ、ちりん。", min: 3}
+  {icon: ":murakamisan_breathing_murakamisan_recursion:", title: "大物、何人前？", text: "村上さんが釣れた。村上さんを吸ってる村上さんも釣れた。まだ竿が重い。", min: 4}
+  {icon: ":blobcat_constellation:", title: "星座の結び直し", text: "にゃんぷっぷ〜座のしっぽに針が絡んだ。ほどいて結び直したら……この形、最初に釣った長靴だにゃ。", min: 5}
 ]
 let bookTabs = ["絵文字", "珍事件", "釣り場"]
 var pools = homePools
@@ -528,7 +536,11 @@ var seaReady = false
   let z = zone()
   let rod = log.worn[1]
   if method == 1 && log.turns > 0 && draw(1, 100) <= failures[rod] {
-    let available = Core:range(0, legends.len - 1).filter(@(id){ legends[id].min <= z })
+    let spot = currentPlace(z)
+    let available = Core:range(0, legends.len - 1).filter(@(id){
+      let event = legends[id]
+      event.min <= spot && (event.needsBait != true || log.worn[baitSlot] > 0)
+    })
     let id = available[draw(0, available.len - 1)]
     let event = legends[id]
     let story = if event.reaction == null { event.text } else { event.text.replace(event.reaction, catchIcon(event.reaction, "🐡")) }

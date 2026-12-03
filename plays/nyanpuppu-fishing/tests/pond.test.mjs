@@ -572,7 +572,7 @@ test('album drafts share distinct current emoji species or incidents from the se
   assert.ok(g.draft().includes('絵文字収集率　3 / 3種（100%）'));
   for (let i=0;i<2;i++) await g.call('land',{section:3,key:'E0',icon:':murakamisan_shock:',story:'桟橋の向こうで悲鳴',pay:0});
   await g.click('珍事件');
-  assert.ok(g.draft().includes('珍事件収集率　1 / 14種（7.143%）'));
+  assert.ok(g.draft().includes('珍事件収集率　1 / 22種（4.545%）'));
   assert.doesNotMatch(g.draft(),/絵文字収集率/);
   const offline=await open(g.store,sample);
   await offline.click('コレクション');
@@ -863,7 +863,7 @@ test('water and failure boundaries, stable incident IDs and unified missing-spec
     assert.equal(await g.call('zone'),zone);
     const rate = [44,31,19,10,4][worn[1]];
     const entries = g.state('legends');
-    const eligible = entries.map((event,id)=>({event,id})).filter(({event})=>event.min<=zone);
+    const eligible = entries.map((event,id)=>({event,id})).filter(({event})=>event.min<=zone && (!event.needsBait || worn[4]>0));
     const incidents = [];
     for (const [index,{event,id}] of eligible.entries()) {
       const haul = await g.roll(1,[rate,index]);
@@ -893,6 +893,33 @@ test('water and failure boundaries, stable incident IDs and unified missing-spec
   assert.equal((await g.roll(0,[2])).section,2);
   const haul = await g.roll(0,[3,80,0,124]);
   assert.deepEqual([haul.name,haul.size,haul.pay],['meowblush',124,68]);
+});
+
+test('eight new incidents share and restore alongside all fourteen collected before the update', async () => {
+  const oldJournal = (await open({[oldKey]:knownTackle([0,5,0,0,1])}, sample)).log();
+  const oldEvents = Object.fromEntries(Array.from({length:14},(_,i)=>['E'+i,i+1]));
+  oldJournal.events = {...oldEvents};
+  const g = await open({[key]:oldJournal},sample);
+  const icons = ['blobcats_drive','mochitakochan_shiranpuri','shiki_iine_to_renote_doujioshi','murakamisan_hai',
+    'rv_blobcat_telephone','blobcat_wind_chime','murakamisan_breathing_murakamisan_recursion','blobcat_constellation'];
+  await g.click('釣りをする');
+  assert.equal(await g.call('currentPlace',await g.call('zone')),5);
+  for (const [i,icon] of icons.entries()) {
+    const haul = await g.roll(1,[2,14+i]);
+    assert.deepEqual([haul.key,haul.icon,haul.pay],['E'+(14+i),':'+icon+':',0]);
+    await g.call('land',haul);
+    await g.call('showCatch');
+    assert.ok(g.history.at(-1).includes(haul.icon) && g.history.at(-1).includes(haul.story));
+    assert.ok(g.draft().includes(haul.icon+' '+haul.story));
+  }
+  await g.call('showTab',1);
+  assert.ok(g.draft().includes('珍事件収集率　22 / 22種（100%）'));
+  for (const [i,icon] of icons.toReversed().entries()) {
+    await g.sticker(i);
+    assert.ok(g.draft().includes(':'+icon+':'));
+  }
+  const restored = await g.call('unpackLog',await g.call('packLog',g.log()));
+  assert.deepEqual(restored.events,{...oldEvents,...Object.fromEntries(icons.map((_,i)=>['E'+(14+i),1]))});
 });
 
 test('the fugu reaction in an incident respects its own sensitive flag',async () => {
