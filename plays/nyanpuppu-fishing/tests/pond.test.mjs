@@ -241,6 +241,7 @@ test('one album sticker is marked and its preview follows selection, pages and t
     assert.ok(g.draft().includes(':'+name+':'));
   }
   assertSelected(0,'album_12');
+  assert.match(g.history.at(-1),/:fugu:　釣りにゃぷランク 2　<small>次まであと87種/);
   await g.sticker(4);
   assertSelected(4,'album_8');
   assert.match(g.history.at(-1),/タグ：札8/);
@@ -262,6 +263,7 @@ test('album drafts share distinct current emoji species or incidents from the se
   await g.sticker(1);
   assert.ok(g.draft().includes(':'+cheeks+':　×2　最大 21 cm'));
   const progress='絵文字収集率　1 / 3種（33.333%）';
+  assert.match(g.history.at(-1),/:blobcat_fishing:　釣りにゃぷランク 1　<small>次まであと8種/);
   assert.ok(g.draft().includes(progress) && g.history.at(-1).includes(progress));
   for (const name of ['fugu','rain_boots']) await g.call('land',caught(name,14));
   await g.click('絵文字');

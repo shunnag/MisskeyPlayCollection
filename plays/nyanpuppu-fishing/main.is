@@ -808,8 +808,8 @@ var albumProgress = ""
     let marks = [10, 100, 500, 1000, 3000, 7000, 10000]
     let badges = [":blobcat_fishing:", ":fugu:", ":taiyaki:", ":blobcat_swim:", ":clione:", ":meowflower:", ":meteor_falling:", ":blobcat_king:"]
     let rank = marks.filter(@(n){ n <= shelf.len }).len
-    let goal = if rank < marks.len { `　次の印 {marks[rank]}種` } else { "" }
-    panel.push(ink(`{badges[rank]}　採集印 {rank + 1}{goal}`))
+    let goal = if rank < marks.len { `　<small>次まであと{marks[rank] - shelf.len}種</small>` } else { "" }
+    panel.push(ink(`{badges[rank]}　釣りにゃぷランク {rank + 1}{goal}`))
   }
   let number = if pages > 1 { `　{leaf + 1} / {pages}` } else { "" }
   panel.push(ink(`<small>{albumProgress}{number}</small>`))
