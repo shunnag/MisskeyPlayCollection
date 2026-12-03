@@ -1037,8 +1037,93 @@ test('measure new catches in a half-collected shore pool at three loadout levels
 
 const firstDay = Date.parse('2026-12-03T12:00:00+09:00');
 
+test('training and switching tackle change the actual cast bank in the same water', async () => {
+  const entries = ['fugu','mackerel','kusahugu','bora','extra_fish'].map(name=>({name,category:'Animals / Fish'}));
+  entries.push({name:'rain_boots',category:'Objects'}, {name:'letters',category:'Letters / Japanese'},
+    {name:'sensitive',category:'Animals',isSensitive:true},
+    {name:'restricted',category:'Animals',roleIdsThatCanBeUsedThisEmojiAsReaction:['role']}, entries[1]);
+  let feed=sample;
+  const g=await open({[oldKey]:knownTackle([0,1,0,0,1],5000)},()=>feed,entries);
+  await g.click('釣りをする');
+  assert.deepEqual(await g.call('castBank',1),['fugu']);
+  await g.click('強化');
+  await g.click('釣り竿');
+  await g.click('Lv.2に育てる');
+  await g.click('釣り場へ');
+  assert.match(g.history.at(-1),/投げ釣りの魚影　\*\*2種/);
+  assert.deepEqual(await g.call('castBank',1),['fugu','mackerel']);
+  const newCatch=await g.roll(1,[100,100,10000,1,15]);
+  await g.call('land',newCatch);
+  assert.equal(newCatch.name,'mackerel');
+  assert.deepEqual(g.field('book')['e/mackerel'],[1,15]);
+  assert.match(g.state('result'),/初発見 \+0\.5 NP/);
+  assert.equal((await g.roll(0,[100,10000,0,15])).name,'blobcat');
+  // A fresh rod in the same named water loses this trained rod's extra species.
+  await g.click('強化');
+  await g.click('竹ざお');
+  assert.equal(await g.call('zone'),1);
+  assert.deepEqual(await g.call('castBank',1),['fugu']);
+  await g.click('柳ののべ竿');
+  assert.deepEqual(await g.call('castBank',1),['fugu','mackerel']);
+  const saved=g.log();
+  saved.levels.forEach(row=>row.fill(100));
+  const high=await open({[key]:saved},()=>feed,[...entries].reverse());
+  assert.deepEqual((await high.call('castBank',1)).sort(),['bora','extra_fish','fugu','kusahugu','mackerel']);
+  feed=sample.replace('fugu\n','mackerel fugu mackerel\n');
+  await high.call('readTide');
+  assert.deepEqual((await high.call('castBank',1)).slice(0,2),['mackerel','fugu']);
+  assert.equal((await high.call('castBank',1)).length,5);
+  const offline=await open({[key]:saved});
+  assert.ok((await offline.call('castBank',1)).includes('mackerel'));
+  const fetched=await open({[key]:saved},()=>feed,[],entries);
+  assert.deepEqual(await fetched.call('castBank',1),await high.call('castBank',1));
+});
+
+test('same-day midgame casting gains species throughout the numeric levels in all four waters', async () => {
+  const path=process.env.NYAPOND_TEST_CATALOG;
+  const groups=['Animals','Materials / Foods','Objects','002 Ai'];
+  const catalog=path ? JSON.parse(readFileSync(path,'utf8')).emojis :
+    groups.flatMap((category,z)=>Array.from({length:200},(_,i)=>({name:'guest_'+z+'_'+i,category})));
+  const feed=path ? JSON.parse(execFileSync('python3',['-B',fileURLToPath(new URL('simulation-tides.py',import.meta.url)),path],{encoding:'utf8'}))[0] : sample;
+  const original=await open({[oldKey]:knownTackle([1,2,1,0,1])},feed,catalog);
+  const daily=original.state('pools').filter((_,i)=>i%2===1);
+  let previous=daily.map(()=>[]);
+  const trials=[];
+  for (const level of [1,10,25,50,100]) {
+    const saved=original.log();
+    saved.worn.slice(0,4).forEach((tier,slot)=>{saved.levels[slot][tier]=level;});
+    // Fixed equipment, same day and random seed for each run.
+    for (const slot of [1,2,4]) saved.stock[slot][saved.worn[slot]]=150;
+    const g=await open({[key]:saved},feed,level===50?[...catalog].reverse():catalog,null,false);
+    const banks=[];
+    for (const z of [1,2,3,4]) banks.push(await g.call('castBank',z));
+    for (const [i,bank] of banks.entries()) {
+      assert.equal(bank.length,daily[i].length+level-1+Math.ceil(3*(level-1)/6));
+      assert.deepEqual(bank.slice(0,previous[i].length),previous[i]);
+      assert.deepEqual(bank.slice(0,daily[i].length),daily[i]);
+      assert.equal(new Set(bank).size,bank.length);
+    }
+    previous=banks;
+    let seed=73537;
+    const draw=values.FN_NATIVE(([lo,hi])=>{
+      seed=seed*48271%2147483647;
+      return values.NUM(lo.value+Math.floor(seed/2147483647*(hi.value-lo.value+1)));
+    });
+    const found=new Set();
+    for (let turn=0;turn<120;turn++) {
+      const haul=await g.invoke('roll',values.NUM(1),draw);
+      if (haul.value.get('section').value===1) found.add(haul.value.get('name').value);
+      await g.invoke('land',haul);
+    }
+    trials.push(found.size);
+    console.log('COAST',JSON.stringify({level,banks:banks.map(b=>b.length),inletSpeciesIn120Casts:found.size}));
+  }
+  for (let i=1;i<trials.length;i++) assert.ok(trials[i]>trials[i-1]);
+  assert.ok(trials.at(-1)>=trials[0]+40);
+});
+
 // The in-game economy, draw, repair, registration and leveling all run in the Play VM.
-async function simulate({catalog, tides, castsPerDay, seed, invest, setDate}) {
+async function simulate({catalog, tides, castsPerDay, seed, invest, setDate, castBeforeSea = false}) {
   let day = 0;
   setDate(firstDay);
   const g = await open({},()=>tides[day % tides.length],catalog,null,false);
@@ -1119,7 +1204,7 @@ async function simulate({catalog, tides, castsPerDay, seed, invest, setDate}) {
       const deep=equipped[1]>=5;
       if (deep) milestones.sea ??= day+1;
       const before=g.field('coins');
-      const haul=await g.invoke('roll',values.NUM(deep?1:0),draw);
+      const haul=await g.invoke('roll',values.NUM(deep || castBeforeSea ? 1 : 0),draw);
       await g.invoke('land',haul);
       const income=g.field('coins')-before;
       bonusTotal+=income-haul.value.get('pay').value;
@@ -1158,7 +1243,7 @@ test('simulate progression from a new save to a complete catalogue',async t=>{
   for (const seed of seeds) {
     for (const castsPerDay of [5,15,38]) {
       for (const invest of (process.env.NYAPOND_SIM_COMPARE==='1'?[true,false]:[true])) {
-        const run=await simulate({catalog,tides,castsPerDay,seed,invest,setDate});
+        const run=await simulate({catalog,tides,castsPerDay,seed,invest,setDate,castBeforeSea:process.env.NYAPOND_SIM_CAST==='1'});
         console.log('SIM',JSON.stringify(run));
         if (invest) {
           assert.ok(340<=run.days && run.days<=1827);
