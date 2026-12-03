@@ -372,6 +372,7 @@ test('postcards register only the six ponds actually entered and keep their visi
   }
   const before = g.log();
   await g.click('コレクション');
+  assert.deepEqual(g.state('shelf'),[0,1,2,3,4,5]);
   assert.match(g.history.at(-1),/星海　✓/);
   for (const [id,name] of names.entries()) {
     await g.click(name);
@@ -1497,6 +1498,10 @@ test('backup controls transfer the complete log across browsers only after confi
   assert.deepEqual(dest.state('remaining'), ['fugu']);
   assert.match(dest.draft(), /:old_blobcat:/);
   assert.equal(dest.dialogs.at(-1).kind, 'success');
+  await dest.click('釣り場');
+  assert.match(dest.history.at(-1),/長靴の桟橋\nプリンの入り江　✓\nラムネの淵\n星海\n/);
+  assert.match(dest.draft(),/プリンの入り江・カスタードの朝/);
+  assert.deepEqual(dest.field('visitedPlaces'),[0,3,5,2]);
   assert.deepEqual((await open(dest.store, null, catalog)).log(), saved);
 });
 

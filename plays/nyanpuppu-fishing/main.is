@@ -1117,9 +1117,18 @@ var albumProgress = ""
     frame([ink("$[x2 :ablobcat_reading:]　$[spin.speed=2s ✧]")])
     prepareSea()
   }
-  shelf = if tab == 2 { log.visitedPlaces.slice(0, log.visitedPlaces.len) } else { Obj:keys(if tab == 0 { log.book } else { log.events }) }
-  shelf.reverse()
-  if tab == 2 && shelf.len > 0 { postcardIndex = log.placeViews[shelf[0]].stage }
+  if tab == 2 {
+    let visited = log.visitedPlaces
+    shelf = Core:range(0, zones.len - 1).filter(@(id){ visited.incl(id) })
+    if shelf.len > 0 {
+      let newest = visited[visited.len - 1]
+      selected = shelf.index_of(newest)
+      postcardIndex = log.placeViews[newest].stage
+    }
+  } else {
+    shelf = Obj:keys(if tab == 0 { log.book } else { log.events })
+    shelf.reverse()
+  }
   albumProgress = collectionProgress()
   busy = false
   album()
