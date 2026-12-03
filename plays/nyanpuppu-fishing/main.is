@@ -755,7 +755,9 @@ let pondView = Ui:C:container({align: "center", children: [
   let options = []
   for let i, n + 1 {
     let choice = i
-    options.push(btn(g.items[choice], @(){ choose(slot, choice) }, choice == worn))
+    let name = if slot == baitSlot && choice > 0 { itemLabel(slot, choice) } else { g.items[choice] }
+    let mark = if choice == tier { "　✓" } elif choice == worn && (slot != baitSlot || choice > 0) { "　使用中" } else { "" }
+    options.push(btn(`{name}{mark}`, @(){ choose(slot, choice) }, choice == tier))
   }
   let panel = [
     ink(`**道具屋**　{wallet()}`)
@@ -774,14 +776,14 @@ let pondView = Ui:C:container({align: "center", children: [
   }
   if canRefill(slot, tier) {
     let price = g.refills[tier]
-    let label = if slot == baitSlot { "10個買う" } else { "買い直す" }
-    panel.push(Ui:C:button({text: `{label}　🪙 {points(price)}`, rounded: true, disabled: log.coins < price, onClick: @(){ buy(slot, tier, false) }}))
+    let label = if slot == baitSlot { `{g.items[tier]}を{g.uses[tier]}個買う` } else { "買い直す" }
+    panel.push(Ui:C:button({text: `{label}　🪙 {points(price)}`, primary: slot == baitSlot, rounded: true, disabled: log.coins < price, onClick: @(){ buy(slot, tier, false) }}))
   }
   if n < g.costs.len {
     let next = n + 1
     let extra = if slot == 1 && next >= 5 { " ✧ 星海" } elif slot == 4 { " ×10" } else { "" }
     if nextItemReady(slot) {
-      panel.push(Ui:C:button({text: `＋ {g.items[next]}{extra}　🪙 {points(g.costs[n])}`, primary: true, rounded: true, disabled: log.coins < g.costs[n], onClick: @(){ buy(slot, next, true) }}))
+      panel.push(Ui:C:button({text: `＋ {g.items[next]}{extra}　🪙 {points(g.costs[n])}`, primary: slot != baitSlot || tier == 0, rounded: true, disabled: log.coins < g.costs[n], onClick: @(){ buy(slot, next, true) }}))
     } else {
       panel.push(ink(`<small>🔒 {g.items[next]}　·　{g.items[n]} Lv.{unlockLevel}で入荷</small>`))
     }

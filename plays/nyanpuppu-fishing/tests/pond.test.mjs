@@ -201,13 +201,40 @@ test('the last bait on a drop opens its shop, with a free way to keep fishing', 
   await g.click('落とす');
   await g.click('道具屋へ');
   assert.match(g.history.at(-1),/パンくず.*残り 0個/);
+  assert.equal(g.button('パンくず ×0　✓').get('primary').value,true);
+  assert.equal(g.button('からっぽ').get('primary').value,false);
   await g.click('釣り場へ');
   await g.click('餌なしで続ける');
   assert.ok(g.button('落とす'));
   assert.equal(g.baitPicker(),undefined);
   await g.click('🍮 餌を買う');
   assert.match(g.history.at(-1),/パンくず.*残り 0個/);
-  assert.ok(g.button('10個買う'));
+  assert.ok(g.button('パンくずを10個買う'));
+});
+
+test('the bait shelf marks the empty bait being bought while another bait is equipped', async () => {
+  const start = await open({[oldKey]:knownTackle([0,0,0,0,3],100)},sample);
+  const saved = start.log();
+  saved.worn[4]=2;
+  saved.stock[4]=[0,0,6,0,0];
+  const g = await open({[key]:saved},sample);
+  await g.click('釣りをする');
+  await g.click('強化');
+  for (const name of ['パンくず','焼きプリン']) {
+    await g.click(name+' ×0');
+    assert.equal(g.button(name+' ×0　✓').get('primary').value,true);
+    assert.equal(g.button('煮干し ×6　使用中').get('primary').value,false);
+    assert.equal(g.button(name+'を10個買う').get('primary').value,true);
+    assert.equal(g.button('＋ 星砂こんぺい糖').get('primary').value,false);
+    assert.equal(g.history.at(-1).split('✓').length-1,1);
+    assert.deepEqual(g.log(),saved);
+  }
+  await g.click('焼きプリンを10個買う');
+  assert.deepEqual(g.field('stock')[4],[0,0,6,10,0]);
+  assert.equal(g.field('worn')[4],3);
+  assert.equal(g.field('coins'),saved.coins-16);
+  assert.equal(g.button('焼きプリン ×10　✓').get('primary').value,true);
+  assert.doesNotMatch(g.history.at(-1),/煮干し ×6　使用中/);
 });
 
 test('the journal title grows ornaments with training, including stowed or broken tackle', async () => {
@@ -394,8 +421,8 @@ test('50–500 use lifetimes, bait packs, switching and replacing exhausted tool
   await g.click('強化');
   await g.click('餌');
   await g.click('パンくず');
-  await g.click('10個買う');
-  await g.click('10個買う');
+  await g.click('パンくずを10個買う');
+  await g.click('パンくずを10個買う');
   assert.equal(g.log().stock[4][1],20);
   await g.click('＋ 煮干し');
   assert.equal(g.log().stock[4][2],10);
