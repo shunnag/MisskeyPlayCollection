@@ -1095,7 +1095,7 @@ let pondView = Ui:C:container({align: "center", children: [
   busy = true
   checkIn(false)
   let price = drinkPrice()
-  let bought = log.spent > 0 && price == quote && log.coins >= price * 10
+  let bought = staminaLeft() == 0 && price == quote && log.coins >= price * 10
   if bought {
     log.coins -= price * 10
     log.spent = 0
@@ -1164,9 +1164,11 @@ let pondView = Ui:C:container({align: "center", children: [
   let power = log.worn.reduce(@(sum, lv){sum + lv}, 0)
   let nextWater = if z < 4 { ` → {zones[z + 1]} {power}/{thresholds[z + 1]}` } else { "" }
   panel.push(ink(`<small>{flowers[z]} {zones[z]}{nextWater}</small>`))
-  let potion = drinkPrice()
-  let priceTag = if potion > 9007199254740991 { "2⁶⁴" } else { `{potion}` }
-  panel.push(Ui:C:button({text: `回復薬を飲む（全回復）　{priceTag} NP`, rounded: true, disabled: staminaLeft() == staminaCap(log) || log.coins < potion * 10, onClick: @(){ drink(potion) }}))
+  if staminaLeft() == 0 {
+    let potion = drinkPrice()
+    let priceTag = if potion > 9007199254740991 { "2⁶⁴" } else { `{potion}` }
+    panel.push(Ui:C:button({text: `回復薬を飲む（全回復）　{priceTag} NP`, rounded: true, disabled: log.coins < potion * 10, onClick: @(){ drink(potion) }}))
+  }
   panel.push(buttons([btn("釣り場へ", pond, false)]))
   frame(panel, @(){ shop(true) })
 }

@@ -203,17 +203,25 @@ test('owned strength levels grant permanent capacity and a failed sea lookup is 
   assert.equal(await g.call('staminaCap',seed),50);
 });
 
-test('recovery drinks fully refill, square the NP price and keep same-day backup and shop state',async t => {
+test('recovery drinks sell only at zero stamina, square the NP price and keep same-day backup and shop state',async t => {
   let now=Date.parse('2026-12-03T23:59:55+09:00');
   t.mock.method(Date,'now',()=>now);
   const seed=(await open({},sample)).log();
   seed.coins=50000000000;
   const g=await open({[key]:seed},sample);
   await g.call('openShop');
-  assert.equal(g.button('回復薬').get('disabled').value,true);
+  assert.doesNotMatch(g.history.at(-1),/回復薬を飲む/);
   const draw=values.FN_NATIVE(([lo])=>lo);
+  const cast = async () => g.invoke('land',await g.invoke('castHaul',values.NUM(0),draw));
   for (const [bought,price] of [2,4,16,256,65536,4294967296].entries()) {
-    await g.invoke('land',await g.invoke('castHaul',values.NUM(0),draw));
+    for (let i=0;i<9;i++) await cast();
+    await g.call('shop');
+    assert.equal(await g.call('staminaLeft'),1);
+    assert.doesNotMatch(g.history.at(-1),/回復薬を飲む/);
+    const before=g.log();
+    assert.equal(await g.call('drink',price),false);
+    assert.deepEqual(g.log(),before);
+    await cast();
     await g.call('shop');
     assert.ok(g.button('回復薬').get('text').value.includes(price+' NP'));
     if (bought) assert.equal(await g.call('drink',2),false);
@@ -223,24 +231,26 @@ test('recovery drinks fully refill, square the NP price and keep same-day backup
     assert.equal(g.field('drinks'),bought+1);
     assert.equal(await g.call('staminaLeft'),10);
     assert.match(g.history.at(-1),/体力が全回復したにゃ！.*:blobcat_beer_drinking:/s);
+    assert.doesNotMatch(g.history.at(-1),/回復薬を飲む/);
     assert.equal(await g.call('drink',price),false);
   }
   const packed=await g.call('packLog',g.log());
   const restored=await open({[key]:await g.call('unpackLog',packed)},sample);
   assert.equal(restored.field('drinks'),6);
   assert.equal(restored.field('spent'),0);
-  await g.invoke('land',await g.invoke('castHaul',values.NUM(0),draw));
+  for (let i=0;i<10;i++) await cast();
   await g.call('shop');
   assert.match(g.button('回復薬').get('text').value,/2⁶⁴/);
   assert.equal(g.button('回復薬').get('disabled').value,true);
   now+=5000;
   await g.fireMidnight();
-  assert.match(g.button('回復薬').get('text').value,/　2 NP/);
-  assert.equal(g.button('回復薬').get('disabled').value,true);
+  assert.doesNotMatch(g.history.at(-1),/回復薬を飲む/);
+  assert.equal(await g.call('drinkPrice'),2);
   const poor=await open({[key]:{...seed,day:g.field('day')+1,spent:10,drinks:1,coins:39}},sample);
   await poor.click('釣りをする');
   assert.match(poor.history.at(-1),/:blob_mu:/);
   await poor.click('強化');
+  assert.equal(poor.button('回復薬').get('disabled').value,true);
   assert.equal(await poor.call('drink',4),false);
   assert.equal(poor.field('coins'),39);
 });
