@@ -57,9 +57,9 @@ async function open(store = {}, raw = null, catalog = [], fetched = null, save =
       return values.NULL;
     }),
   };
-  for (const name of ['text', 'mfm', 'container', 'buttons', 'button', 'select', 'textarea', 'postFormButton']) {
+  for (const name of ['text', 'mfm', 'container', 'folder', 'buttons', 'button', 'select', 'textarea', 'postFormButton']) {
     host['Ui:C:' + name] = values.FN_NATIVE(([def]) => {
-      if (name === 'mfm' || name === 'container') {
+      if (['mfm','container','folder'].includes(name)) {
         def.value.set('update',values.FN_NATIVE(([changes]) => {
           for (const [key,value] of changes.value) def.value.set(key,value);
           if (current?.includes(def)) refresh();
@@ -77,8 +77,11 @@ async function open(store = {}, raw = null, catalog = [], fetched = null, save =
     assert.ok(found, '画面上のボタン ' + label);
     return found.value;
   };
+  const baitPicker = () => current.find(w => w.value.get('label')?.value === '🍮 餌を替える')?.value;
   return {
     history, dialogs, confirmations, store, button, invoke,
+    folder: () => current.find(w => w.value.get('title')?.value === '🎣 今の装備').value,
+    baitPicker, selectBait: tier => vm.execFnSimple(baitPicker().get('onChange'), [values.STR(String(tier))]),
     titleHeading: () => current.find(w => w.value.get('text')?.value.includes('釣りにゃぷ日誌')).value,
     confirm: value => { answer = value; },
     code: () => current.find(w => w.value.get('label')?.value === 'コピーして保管するコード').value.get('default').value,
@@ -126,6 +129,85 @@ const testCatalog = [{name: cheeks, aliases: JSON.stringify(words)}, {name: 'rai
 const caught = (name, size, section = 0) => ({name, section, icon: ':' + name + ':', size, pay: 4});
 const knownTackle = (worn, coins = 0) => ({coins, turns: 3, owned: [...worn], worn: [...worn], book: {}});
 const dayMs = 86_400_000;
+
+test('pond equipment folds away and the bait picker equips only available bait without consuming it', async () => {
+  const start = await open({[oldKey]:knownTackle([1,1,1,1,3])}, sample);
+  const saved = start.log();
+  saved.stock[4] = [0,1,0,7,0];
+  for (const [slot,level] of [5,29,31,60].entries()) saved.levels[slot][1] = level;
+  const g = await open({[key]:saved}, sample);
+  await g.click('釣りをする');
+  assert.equal(g.folder().get('opened').value,false);
+  const summary = () => g.folder().get('children').value[0].value.get('text').value;
+  for (const label of ['両手もち Lv.5','柳ののべ竿 Lv.29','木綿の糸 Lv.31','銀の小針 Lv.60','焼きプリン ×7']) {
+    assert.ok(summary().includes(label));
+  }
+  assert.equal(g.baitPicker().get('default').value,'3');
+  assert.deepEqual(utils.valToJs(g.baitPicker().get('items')).map(i=>i.text),['餌なし','パンくず ×1','焼きプリン ×7']);
+  for (const [tier,expected] of [[2,3],[1,1],[0,0],[3,3]]) {
+    await g.selectBait(tier);
+    assert.equal(g.field('worn')[4],expected);
+    assert.equal(g.baitPicker().get('default').value,String(expected));
+    assert.deepEqual(g.field('stock')[4],saved.stock[4]);
+  }
+  assert.doesNotMatch(summary(), /焼きプリン Lv/);
+  assert.equal((await open(g.store,sample)).field('worn')[4],3);
+});
+
+test('simultaneous breakage and empty bait offer carried gear or the exact shop shelf, once per cast', async () => {
+  const start = await open({[oldKey]:knownTackle([1,2,2,2,2],1000)},sample);
+  const saved = start.log();
+  for (const slot of [1,2,3,4]) {
+    saved.worn[slot]=1;
+    saved.stock[slot][1]=1;
+  }
+  const g = await open({[key]:saved},sample);
+  await g.click('釣りをする');
+  await g.click('投げる');
+  const after = g.log();
+  assert.equal(after.turns,saved.turns+1);
+  assert.deepEqual(after.worn,[1,0,0,0,0]);
+  assert.ok(g.draft());
+  assert.match(g.history.at(-1),/次の釣り竿はどうする/);
+  await g.call('fish',0);
+  assert.deepEqual(g.log(),after);
+  await g.click('カワセミ竿 Lv.');
+  assert.match(g.history.at(-1),/次の糸はどうする/);
+  await g.click('道具屋へ');
+  assert.match(g.history.at(-1),/木綿の糸　Lv.1\/100.*破損/);
+  await g.click('釣り場へ');
+  assert.match(g.history.at(-1),/次の糸はどうする/);
+  await g.click('道具屋へ');
+  await g.click('買い直す');
+  assert.match(g.history.at(-1),/次の針はどうする/);
+  await g.click('曲げクリップ Lv.');
+  assert.match(g.history.at(-1),/パンくずを使い切った！.*\n次の餌はどうする/s);
+  await g.click('煮干し ×');
+  assert.deepEqual(g.log().worn,[1,2,1,0,2]);
+  assert.equal(g.field('stock')[2][1],50);
+  assert.equal(g.field('coins'),after.coins-3);
+  assert.equal(g.field('turns'),after.turns);
+  assert.equal(g.baitPicker().get('default').value,'2');
+  assert.deepEqual((await open(g.store,sample)).log(),g.log());
+});
+
+test('the last bait on a drop opens its shop, with a free way to keep fishing', async () => {
+  const start = await open({[oldKey]:knownTackle([0,0,0,0,1])},sample);
+  const saved = start.log();
+  saved.stock[4][1]=1;
+  const g = await open({[key]:saved},sample);
+  await g.click('釣りをする');
+  await g.click('落とす');
+  await g.click('道具屋へ');
+  assert.match(g.history.at(-1),/パンくず.*残り 0個/);
+  await g.click('釣り場へ');
+  await g.click('餌なしで続ける');
+  assert.ok(g.button('落とす'));
+  assert.equal(g.baitPicker(),undefined);
+  await g.click('🍮 餌を買う');
+  assert.match(g.history.at(-1),/パンくず.*残り 0個/);
+  assert.ok(g.button('10個買う'));
+});
 
 test('the journal title grows ornaments with training, including stowed or broken tackle', async () => {
   const fresh=await open();
@@ -302,6 +384,7 @@ test('50–500 use lifetimes, bait packs, switching and replacing exhausted tool
   await g.click('買い直す');
   assert.equal(g.log().worn[1],1);
   assert.equal(g.log().stock[1][1],60);
+  await g.click('強化');
   await g.click('餌');
   await g.click('パンくず');
   await g.click('10個買う');
@@ -385,7 +468,7 @@ test('both fishing buttons show wear before each tool breaks and only broken ite
   }
   await g.call('land',boot);
   for (const slot of [1,2,3]) {
-    assert.ok(g.state('notice').includes(gear[slot].items[0]+'に替えた'));
+    assert.ok(g.state('replacements').some(item=>item.slot===slot && item.tier===1));
     assert.equal(g.field('worn')[slot],0);
   }
   const again=await open(g.store,sample,testCatalog);
@@ -415,7 +498,7 @@ test('previously bought spares are used before replacement and repair removes we
   assert.match(g.state('notice'),/ひび/);
   await g.call('useTackle');
   for (const slot of slots) {
-    assert.ok(g.state('notice').includes('予備の'+gear[slot].items[1]));
+    assert.ok(g.state('replacements').some(item=>item.slot===slot && item.tier===1));
     assert.equal(g.field('worn')[slot],1);
     assert.equal(g.field('stock')[slot][1],gear[slot].uses[1]);
     assert.equal(await g.call('canRefill',slot,1),false);

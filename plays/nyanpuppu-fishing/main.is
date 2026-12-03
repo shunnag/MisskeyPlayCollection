@@ -46,6 +46,7 @@ var lastBoast = ""
 var school = null
 var fishIndex = 0
 var notice = ""
+var replacements = []
 var tab = 0
 var leaf = 0
 var rack = 4
@@ -313,8 +314,13 @@ let wearSigns = [
   {faint: "が毛羽立ってきたにゃ……", urgent: "、今にもちぎれそう！", broken: "がぷつん！"}
   {faint: "の先が丸くなってきたにゃ……", urgent: "がぐにゃっと曲がってるにゃ！", broken: "がぽきっと折れた！"}
 ]
+@lossMessage(item) {
+  let name = gear[item.slot].items[item.tier]
+  return if item.slot == baitSlot { `{name}を使い切った！` } else { `{name}{wearSigns[item.slot - 1].broken}` }
+}
 @useTackle() {
   let messages = []
+  replacements = []
   for let i, 4 {
     let slot = i + 1
     let tier = log.worn[slot]
@@ -324,14 +330,13 @@ let wearSigns = [
       let name = gear[slot].items[tier]
       if left == 0 { log.worn[slot] = 0 }
       if slot == baitSlot {
-        if left == 0 { messages.push(`{name}を使い切った`) }
+        if left == 0 { replacements.push({slot: slot, tier: tier}) }
       } else {
         // 旧版の予備を含む残量から、装備している一つぶんの傷みを読む。
         let life = left % gear[slot].uses[tier]
         let sign = wearSigns[slot - 1]
         if life == 0 {
-          let next = if left == 0 { gear[slot].items[0] } else { `予備の{name}` }
-          messages.push(`:blobcat_shocking:　{name}{sign.broken}　{next}に替えた。`)
+          replacements.push({slot: slot, tier: tier})
         } elif life <= 2 {
           messages.push(`:blobcat_shocking:　{name}{sign.urgent}`)
         } elif life <= 5 {
@@ -498,6 +503,7 @@ let shelfProps = [":blobcatboopblush:", ":fugu:", ":silver_ingot:", ":crab:", ":
 let pondView = Ui:C:container({align: "center", children: []})
 let pondPicture = Ui:C:mfm({text: "", size: 0.85})
 let pondActions = Ui:C:container({align: "center", children: []})
+let tackleFolder = Ui:C:folder({title: "🎣 今の装備", opened: false, children: []})
 @drawPond(z, cat, water) {
   // 釣り人と水面は別々に中央から配置する。釣果の幅で立ち位置が変わらない。
   let angler = `$[position.x=-4.5,y=-6.2 $[x2 {cat}]]`
@@ -526,6 +532,7 @@ let pondActions = Ui:C:container({align: "center", children: []})
   let prize = `$[position.y=-1.4 $[tada.speed=0.65s $[x2 {faces.join(" ")}]]]`
   drawPond(z, `$[jump.speed=0.55s {cat}]`, `{spark}{prize}{spark}`)
   let landing = [ink(`$[tada.speed=0.7s **{catchCall(haul)}**]`)]
+  if replacements.len > 0 { landing.push(ink(`<small>:blobcat_shocking:　{replacements.map(lossMessage).join(Str:lf)}</small>`)) }
   if notice != "" { landing.push(ink(`<small>{notice}</small>`)) }
   pondActions.update({children: landing})
   Core:sleep(970)
@@ -556,6 +563,54 @@ let pondActions = Ui:C:container({align: "center", children: []})
   ]
   frame(panel)
 }
+@canEquip(slot, tier) {
+  return whole(tier, 0, log.owned[slot]) && (slot == 0 || tier == 0 || log.stock[slot][tier] > 0)
+}
+@itemLabel(slot, tier) {
+  let name = gear[slot].items[tier]
+  if slot == baitSlot {
+    return if tier == 0 { "餌なし" } else { `{name} ×{log.stock[slot][tier]}` }
+  }
+  return `{name} Lv.{log.levels[slot][tier]}`
+}
+@equip(slot, tier) {
+  log.worn[slot] = tier
+  replacements = replacements.filter(@(item){ item.slot != slot })
+  save()
+}
+@usableTiers(slot) { Core:range(0, log.owned[slot]).filter(@(tier){ canEquip(slot, tier) }) }
+@baitPicker() {
+  let tiers = usableTiers(baitSlot)
+  if tiers.len == 1 {
+    return buttons([btn("🍮 餌を買う", @(){ if !busy { setRack(baitSlot, log.owned[baitSlot]) } }, false)])
+  }
+  return Ui:C:select({label: "🍮 餌を替える", default: `{log.worn[baitSlot]}`, items: tiers.map(@(tier){
+    {text: itemLabel(baitSlot, tier), value: `{tier}`}
+  }), onChange: @(value){
+    if Core:type(value) != "str" { return null }
+    let tier = value.to_num()
+    if !busy && replacements.len == 0 && tier != log.worn[baitSlot] && canEquip(baitSlot, tier) {
+      equip(baitSlot, tier)
+      pond()
+    }
+  }})
+}
+@replacementActions(item) {
+  let slot = item.slot
+  let options = usableTiers(slot).map(@(tier){
+    let label = if slot == baitSlot && tier == 0 { "餌なしで続ける" } else { itemLabel(slot, tier) }
+    return btn(label, @(){
+      if !busy && replacements.len > 0 && replacements[0] == item && canEquip(slot, tier) {
+        equip(slot, tier)
+        pond()
+      }
+    }, false)
+  })
+  options.push(btn("道具屋へ", @(){
+    if !busy && replacements.len > 0 && replacements[0] == item { setRack(slot, item.tier) }
+  }, true))
+  return [ink(`:blobcatthinking:　**{lossMessage(item)}**{Str:lf}次の{gear[slot].name}はどうする？`), buttons(options)]
+}
 @pond() {
   if busy { return null }
   checkIn()
@@ -567,24 +622,18 @@ let pondActions = Ui:C:container({align: "center", children: []})
     let level = log.levels[i][log.worn[i]]
     return level < levelCap && trainingPrice(level, 1) <= log.coins
   })
-  let bait = log.worn[4]
   scene(if seaRod() { 5 } else { z }, 0, 0)
-  pondActions.update({children: [buttons([btn("投げる", @(){ fish(1) }, false), btn("落とす", @(){ fish(0) }, true), btn(if available { "強化 ✦" } else { "強化" }, openShop, false)])]})
+  let actions = if replacements.len > 0 { replacementActions(replacements[0]) } else {
+    [buttons([btn("投げる", @(){ fish(1) }, false), btn("落とす", @(){ fish(0) }, true), btn(if available { "強化 ✦" } else { "強化" }, openShop, false)])]
+  }
+  pondActions.update({children: actions})
+  let loadout = gear.map(@(g, slot){ `{g.icon} {g.name}　**{itemLabel(slot, log.worn[slot])}**` })
+  tackleFolder.update({children: [ink(loadout.join(Str:lf))]})
   let panel = [
     ink(`**{place}**　{wallet()}`)
     pondPicture
     pondActions
   ]
-  if bait > 0 {
-    panel.push(ink(`<small>🍮 {gear[4].items[bait]} ×{log.stock[4][bait]}</small>`))
-  } else {
-    let spare = log.stock[4].map(@(amount, i){ if amount > 0 { i } else { 0 } }).reduce(@(a, b){ Math:max(a, b) }, 0)
-    if spare > 0 {
-      panel.push(buttons([btn(`{gear[4].items[spare]}をつける ×{log.stock[4][spare]}`, @(){
-        if !busy && log.stock[4][spare] > 0 { log.worn[4] = spare; save(); pond() }
-      }, false)]))
-    }
-  }
   if result != "" {
     panel.push(ink(result))
     if notice != "" { panel.push(ink(`<small>{notice}</small>`)) }
@@ -598,12 +647,14 @@ let pondActions = Ui:C:container({align: "center", children: []})
     if lastTags != "" { panel.push(Ui:C:text({text: lastTags})) }
     if lastBoast != "" { panel.push(boast(lastBoast)) }
   }
+  if replacements.len == 0 { panel.push(baitPicker()) }
+  panel.push(tackleFolder)
   panel.push(buttons([btn("コレクション", openAlbum, false), btn("タイトルへ", title, false)]))
   pondView.update({children: panel})
   Ui:render([pondView])
 }
 @fish(method) {
-  if busy { return null }
+  if busy || replacements.len > 0 { return null }
   busy = true
   checkIn(false)
   let z = if seaRod() { 5 } else { zone() }
@@ -617,17 +668,19 @@ let pondActions = Ui:C:container({align: "center", children: []})
   pond()
 }
 @openShop() { setRack(rack) }
-@setRack(slot) {
+@setRack(slot, tier = null) {
+  if busy { return null }
   rack = slot
-  viewing = log.worn[slot]
+  viewing = if tier == null { log.worn[slot] } else { tier }
   shop()
 }
 @choose(slot, tier) {
   if busy || tier > log.owned[slot] { return null }
   viewing = tier
-  if slot == 0 || tier == 0 || log.stock[slot][tier] > 0 {
-    log.worn[slot] = tier
-    save()
+  if canEquip(slot, tier) {
+    let replacing = replacements.some(@(item){ item.slot == slot })
+    equip(slot, tier)
+    if replacing { pond(); return null }
   }
   shop()
 }
@@ -648,12 +701,11 @@ let pondActions = Ui:C:container({align: "center", children: []})
   log.coins -= price
   if unlock { log.owned[slot] = tier }
   if slot > 0 { log.stock[slot][tier] += g.uses[tier] }
-  log.worn[slot] = tier
   rack = slot
   viewing = tier
-  notice = ""
-  save()
-  shop()
+  let replacing = replacements.some(@(item){ item.slot == slot })
+  equip(slot, tier)
+  if replacing { pond() } else { shop() }
 }
 @trainingPrice(level, count) {
   return trainingCosts[level + count - 1] - trainingCosts[level - 1]
@@ -940,6 +992,7 @@ let backupCover = "$[x2 :ablobcat_reading:]　**採集帳のバックアップ**
             lastTags = ""
             lastBoast = ""
             notice = ""
+            replacements = []
             school = null
             fishIndex = 0
             Mk:dialog("復元できたにゃ！", `:blobcat_happy:　{summary}`, "success")
