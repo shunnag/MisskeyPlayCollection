@@ -69,6 +69,7 @@ let homePools = [
   ["blobcat_fishing", "blobcat_swim", "meowblush", "meowflower"]
   ["ai_wave", "smiling_ai", "murakamisan_parasol", "murakamisan_spin"]
 ]
+// 配列の添字は採集帳とバックアップの事件番号。新しい事件は末尾に足す。
 let legends = [
   {icon: ":murakamisan_shock:", title: "桟橋の向こうで悲鳴", text: "村上さんのスカートを釣っちゃった！", min: 0}
   {icon: ":meow_kaminari_kowai:", title: "空にアタリ", text: "電線に引っ掛けちゃった！", min: 0}
@@ -78,6 +79,12 @@ let legends = [
   {icon: ":blobcatthinking:", title: "待ったにゃ", text: "針先で黒石を返したら、Sumireに角を取られた。", min: 2}
   {icon: ":ai_wave:", title: "配送先ちがい", text: "藍ちゃんがウキをキャッチ。「配送先はこちらですか？」", min: 3}
   {icon: ":blobcat_king:", title: "王さまのお達し", text: "王冠のてっぺんに糸が結ばれた。", min: 4}
+  {icon: ":blobcat_in_cardboard:", title: "箱、使用中", text: "段ボールが釣れた！　ふたを開けたら、中から肉球が出てきて、そっと閉められた。", min: 0}
+  {icon: ":reaction:", title: "重すぎるリアクション", text: "ウキが沈んだ！　引き上げたら、ウキに :fugu: がびっしり。誰だにゃ、こんなに押したの。", reaction: ":fugu:", min: 1}
+  {icon: ":chikuwa:", title: "ちくわの一本通し", text: "ちくわの穴を針がすぽーん！　もう一回巻いたら、帰りもすぽーん！", min: 0}
+  {icon: ":blobcappa_job_sushi:", title: "お皿はお戻しください", text: "マグロを釣り上げた！　シャリがついてる。向こう岸のかっぱ寿司職人と目が合った。", min: 2}
+  {icon: ":zidouhanbaiki:", title: "そっちのアタリ", text: "投げたオモリが自販機のボタンに命中。ガコン。おしるこ。……もう一本あたった。", min: 3}
+  {icon: ":blobccatmeow_nagareboshi:", title: "願いごとはお早めに", text: "流れ星がかかった！　「大漁、大漁、たいりょ……」ぶちっ。", min: 4}
 ]
 let bookTabs = ["絵文字", "珍事件", "釣り場"]
 var pools = homePools
@@ -521,10 +528,11 @@ var seaReady = false
   let z = zone()
   let rod = log.worn[1]
   if method == 1 && log.turns > 0 && draw(1, 100) <= failures[rod] {
-    let available = legends.filter(@(event){ event.min <= z })
-    let i = draw(0, available.len - 1)
-    let event = available[i]
-    return {key: `E{i}`, section: 3, name: event.title, icon: catchIcon(event.icon, "💥"), story: event.text, pay: 0, size: 0}
+    let available = Core:range(0, legends.len - 1).filter(@(id){ legends[id].min <= z })
+    let id = available[draw(0, available.len - 1)]
+    let event = legends[id]
+    let story = if event.reaction == null { event.text } else { event.text.replace(event.reaction, catchIcon(event.reaction, "🐡")) }
+    return {key: `E{id}`, section: 3, name: event.title, icon: catchIcon(event.icon, "💥"), story: story, pay: 0, size: 0}
   }
   if log.turns == 0 || z == 0 || draw(1, 100) <= 18 - log.worn[4] * 4 {
     return bootHaul()

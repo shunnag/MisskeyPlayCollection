@@ -572,7 +572,7 @@ test('album drafts share distinct current emoji species or incidents from the se
   assert.ok(g.draft().includes('絵文字収集率　3 / 3種（100%）'));
   for (let i=0;i<2;i++) await g.call('land',{section:3,key:'E0',icon:':murakamisan_shock:',story:'桟橋の向こうで悲鳴',pay:0});
   await g.click('珍事件');
-  assert.ok(g.draft().includes('珍事件収集率　1 / 8種（12.5%）'));
+  assert.ok(g.draft().includes('珍事件収集率　1 / 14種（7.143%）'));
   assert.doesNotMatch(g.draft(),/絵文字収集率/);
   const offline=await open(g.store,sample);
   await offline.click('コレクション');
@@ -857,13 +857,22 @@ test('landing scenes feature the actual catch, shoal or mishap', async () => {
   assert.equal(g.log().turns,3);
 });
 
-test('water and failure boundaries, all eight incidents, unified missing-species hook',async () => {
+test('water and failure boundaries, stable incident IDs and unified missing-species hook',async () => {
   for (const [zone,worn] of [[0,[0,0,0,0,0]],[1,[0,1,0,0,0]],[2,[1,2,1,0,1]],[3,[2,3,2,1,2]],[4,[4,4,4,4,4]]]) {
     const g = await open({[oldKey]:knownTackle(worn)},sample);
     assert.equal(await g.call('zone'),zone);
     const rate = [44,31,19,10,4][worn[1]];
-    const event = await g.roll(1,[rate,3+zone]);
-    assert.equal(event.key,'E'+(3+zone));
+    const entries = g.state('legends');
+    const eligible = entries.map((event,id)=>({event,id})).filter(({event})=>event.min<=zone);
+    const incidents = [];
+    for (const [index,{event,id}] of eligible.entries()) {
+      const haul = await g.roll(1,[rate,index]);
+      assert.equal(haul.key,'E'+id);
+      assert.equal(haul.name,event.title);
+      assert.equal(haul.icon,event.icon);
+      assert.equal(haul.story,event.text);
+      incidents.push(haul);
+    }
     if (!zone) {
       for(let i=0;i<3;i++) assert.equal((await g.roll(1,[1,i])).key,'E'+i);
       assert.equal((await g.roll(1,[rate+1])).section,2);
@@ -873,12 +882,27 @@ test('water and failure boundaries, all eight incidents, unified missing-species
         assert.equal(haul.name,sample.split('\n')[2+(zone-1)*2+method]);
       }
     }
+    for (const haul of incidents) await g.call('land',haul);
+    await g.call('showTab',1);
+    assert.ok(g.draft().includes(eligible.at(-1).event.title));
+    const copy = await g.call('unpackLog',await g.call('packLog',g.log()));
+    assert.deepEqual(Object.keys(copy.events),eligible.map(({id})=>'E'+id));
   }
   const g = await open({[oldKey]:knownTackle([4,4,4,4,4])},sample.replace('blobcat_swim\n','blobcat_swim meowblush\n'));
   await g.call('land',caught('blobcat_swim',32,1));
   assert.equal((await g.roll(0,[2])).section,2);
   const haul = await g.roll(0,[3,80,0,124]);
   assert.deepEqual([haul.name,haul.size,haul.pay],['meowblush',124,68]);
+});
+
+test('the fugu reaction in an incident respects its own sensitive flag',async () => {
+  const g = await open({[oldKey]:knownTackle([0,1,0,0,0])},sample,
+    [{name:'reaction'},{name:'fugu',isSensitive:true}]);
+  const index = g.state('legends').filter(e=>e.min<=1).findIndex(e=>e.title==='重すぎるリアクション');
+  const haul = await g.roll(1,[1,index]);
+  assert.equal(haul.icon,':reaction:');
+  assert.match(haul.story,/🐡/);
+  assert.doesNotMatch(haul.story,/:fugu:/);
 });
 
 test('resuming, retired emojis, last missing shortcode, weekly shoal, offline retry', async t => {
