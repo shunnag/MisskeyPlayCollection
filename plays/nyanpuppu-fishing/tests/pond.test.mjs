@@ -61,9 +61,9 @@ async function open(store = {}, raw = null, catalog = [], fetched = null, save =
       return values.NULL;
     }),
   };
-  for (const name of ['text', 'mfm', 'container', 'folder', 'buttons', 'button', 'select', 'textarea', 'postFormButton']) {
+  for (const name of ['text', 'mfm', 'container', 'folder', 'buttons', 'button', 'select', 'textarea', 'textInput', 'postFormButton']) {
     host['Ui:C:' + name] = values.FN_NATIVE(([def]) => {
-      if (['mfm','container','folder','buttons','select'].includes(name)) {
+      if (['mfm','container','folder','buttons','button','select'].includes(name)) {
         def.value.set('update',values.FN_NATIVE(([changes]) => {
           for (const [key,value] of changes.value) def.value.set(key,value);
           if (root) refresh();
@@ -1503,6 +1503,91 @@ test('backup controls transfer the complete log across browsers only after confi
   assert.match(dest.draft(),/プリンの入り江・カスタードの朝/);
   assert.deepEqual(dest.field('visitedPlaces'),[0,3,5,2]);
   assert.deepEqual((await open(dest.store, null, catalog)).log(), saved);
+});
+
+test('reset requires the exact phrase and final approval, and an exported journal can be restored', async t => {
+  t.mock.method(Date,'now',()=>firstDay);
+  const store = {[oldKey]:knownTackle([4,6,4,4,4],54321)};
+  const g = await open(store,sample,testCatalog);
+  await g.click('釣りをする');
+  await g.call('land',caught(cheeks,31));
+  await g.call('land',await g.roll(1,[1,0]));
+  await g.click('コレクション');
+  await g.click('釣り場');
+  const before = g.log();
+  assert.ok(before.visitedPlaces.length && Object.keys(before.events).length);
+  const finalButton = '初期化の最終確認へ';
+  await g.click('バックアップ・復元');
+  await g.click('日誌を初期化');
+  assert.match(g.history.at(-1),/採集帳・釣り場・道具と育成・NP・来場記録/);
+  for (const text of ['', '初期', '初期化する', '初期化 ']) {
+    await g.paste(text);
+    assert.equal(g.button(finalButton).get('disabled').value,true);
+    await g.click(finalButton);
+  }
+  assert.equal(g.confirmations.length,0);
+  await g.paste('初期化');
+  await g.click('やめる');
+  assert.deepEqual(store[key],before);
+  await g.click('日誌を初期化');
+  assert.equal(g.button(finalButton).get('disabled').value,true);
+  await g.click('先にコードを書き出す');
+  const backup = g.code();
+  assert.deepEqual(await g.call('unpackLog',backup),before);
+  await g.click('採集帳へ');
+  await g.click('バックアップ・復元');
+  await g.click('日誌を初期化');
+  await g.paste('初期化');
+  assert.equal(g.button(finalButton).get('disabled').value,false);
+  await g.click(finalButton);
+  assert.equal(g.confirmations.length,1);
+  assert.match(g.confirmations[0].body,new RegExp(before.turns+'投.*絵文字 1種'));
+  assert.deepEqual(store[key],before);
+  await g.click('日誌を初期化');
+  g.confirm(true);
+  await g.paste('初期化');
+  await Promise.all([g.click(finalButton),g.click(finalButton)]);
+  assert.equal(g.confirmations.length,2);
+  const first = (await open()).log();
+  assert.deepEqual(store[key],first);
+  assert.deepEqual(g.log(),first);
+  assert.equal(g.state('lastBoast'),'');
+  assert.match(g.history.at(-1),/釣りをする\nコレクション/);
+  const resumed = await open(store,sample,testCatalog);
+  assert.deepEqual(resumed.log(),first);
+  assert.equal(resumed.dialogs.length,0);
+  await resumed.click('釣りをする');
+  assert.equal((await resumed.roll(1,[])).section,2);
+  await resumed.click('コレクション');
+  await resumed.click('バックアップ・復元');
+  await resumed.click('コードから復元');
+  await resumed.paste(backup);
+  resumed.confirm(true);
+  await resumed.click('内容を確認');
+  assert.deepEqual(resumed.log(),before);
+});
+
+test('reset preserves a newer stored journal and reports a failed write', async () => {
+  const store = {[oldKey]:knownTackle([1,1,1,1,1],1000)};
+  const g = await open(store);
+  const before = g.log();
+  await g.click('コレクション');
+  await g.click('バックアップ・復元');
+  await g.click('日誌を初期化');
+  await g.paste('初期化');
+  g.confirm(true);
+  const newer = {...before,coins:before.coins+1};
+  store[key]=newer;
+  await g.click('初期化の最終確認へ');
+  assert.deepEqual(store[key],newer);
+  assert.equal(g.dialogs.at(-1).kind,'warning');
+  Object.defineProperty(store,key,{get:()=>before,set:()=>{}});
+  await g.click('日誌を初期化');
+  await g.paste('初期化');
+  await g.click('初期化の最終確認へ');
+  assert.equal(g.dialogs.at(-1).kind,'error');
+  assert.deepEqual(g.log(),before);
+  assert.deepEqual(store[key],before);
 });
 
 test('backup rejects malformed checksummed records and accepts empty and overdue logs', async () => {

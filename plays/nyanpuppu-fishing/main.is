@@ -119,8 +119,16 @@ var postcardIndex = 0
 var shelf = []
 
 @japanDay() { Math:floor((Date:now() + 32400000) / 86400000) }
-@fresh() {
-  let old = Mk:load("nyapond-logbook-v1")
+let baitSlot = 4
+@initialLevels() { gear.slice(0, baitSlot).map(@(g){ g.items.map(@(item){ 1 }) }) }
+@emptyViews() { zones.map(@(_){ {stage: 0, level: 0, finds: []} }) }
+@legacyPlaces(state) {
+  let places = []
+  if state.turns > 0 { places.push(0) }
+  if state.shoalWeek >= 0 { places.push(seaPlace) }
+  return places
+}
+@fresh(old = null) {
   let state = {coins: 0, turns: 0, owned: [0,0,0,0,0], worn: [0,0,0,0,0], stock: [[],[],[],[],[]], book: {}, events: {}, day: -1, visits: 0, shoalWeek: -1}
   if Core:type(old) == "obj" && Core:type(old.owned) == "arr" {
     state.coins = old.coins
@@ -136,11 +144,13 @@ var shelf = []
       state.stock[slot] = gear[slot].uses.map(@(uses, tier){ if tier <= state.owned[slot] { uses } else { 0 } })
     }
   }
+  state.levels = initialLevels()
+  state.visitedPlaces = legacyPlaces(state)
+  state.placeViews = emptyViews()
   return state
 }
 let loaded = Mk:load(saveKey)
-var log = if Core:type(loaded) == "obj" { loaded } else { fresh() }
-let baitSlot = 4
+var log = if Core:type(loaded) == "obj" { loaded } else { fresh(Mk:load("nyapond-logbook-v1")) }
 let levelCap = 100
 let unlockLevel = 50
 // 累計額は0.1 NP単位。まとめて育てても1回ずつと同じ価格になる。
@@ -154,19 +164,12 @@ for let i, levelCap - 1 {
   practiceCosts.push(practiceCosts[i] + Math:ceil(cost / 10))
 }
 @save() { Mk:save(saveKey, log) }
-@legacyPlaces(state) {
-  let places = []
-  if state.turns > 0 { places.push(0) }
-  if state.shoalWeek >= 0 { places.push(seaPlace) }
-  return places
-}
 let migratePlaces = !Obj:has(log, "visitedPlaces")
 if migratePlaces { log.visitedPlaces = legacyPlaces(log) }
-@emptyViews() { zones.map(@(_){ {stage: 0, level: 0, finds: []} }) }
 let migrateViews = !Obj:has(log, "placeViews")
 if migrateViews { log.placeViews = emptyViews() }
 if Core:type(log.levels) != "arr" {
-  log.levels = gear.slice(0, baitSlot).map(@(g){ g.items.map(@(item){ 1 }) })
+  log.levels = initialLevels()
   save()
 } elif log.levels.len > baitSlot {
   // 旧版の餌に使った育成費を返し、払い戻しと餌のレベル欄の削除を一緒に保存する。
@@ -178,7 +181,7 @@ if Core:type(log.levels) != "arr" {
   }
   log.levels = log.levels.slice(0, baitSlot)
   save()
-} elif migratePlaces || migrateViews { save() }
+} elif Core:type(loaded) != "obj" || migratePlaces || migrateViews { save() }
 @week(day) { Math:floor((day + 3) / 7) }
 let seasonalGifts = [":blobcat_snowman:", ":meowblush:", ":ohana_tulip:", ":sakura:", ":clover:", ":rain_boots:", ":asagao_cyan:", ":blobcat_swim:", ":asagao_violet:", ":blobcappa_pumpkin:", ":maple_cookie:", ":ablobcatsnowjoy:"]
 @repairTackle() {
@@ -1330,7 +1333,12 @@ let backupWords = [
 let backupCover = "$[x2 :ablobcat_reading:]　**採集帳のバックアップ**"
 @backupMenu() {
   if busy { return null }
-  frame([ink(backupCover), buttons([btn("コードを書き出す", exportLog, true), btn("コードから復元", importLog, false)]), buttons([btn("採集帳へ", album, false)])])
+  frame([
+    ink(backupCover)
+    buttons([btn("コードを書き出す", exportLog, true), btn("コードから復元", importLog, false)])
+    buttons([btn("採集帳へ", album, false)])
+    Ui:C:button({text: "日誌を初期化…", rounded: true, onClick: resetLog})
+  ])
 }
 @exportLog() {
   if busy { return null }
@@ -1338,6 +1346,66 @@ let backupCover = "$[x2 :ablobcat_reading:]　**採集帳のバックアップ**
   let code = packLog(log)
   frame([ink(backupCover), Ui:C:textarea({label: "コピーして保管するコード", default: code}), buttons([btn("採集帳へ", album, true)])])
   busy = false
+}
+@logSummary(state) { `🎣 {state.turns}投　·　絵文字 {Obj:keys(state.book).len}種　·　{points(state.coins)} NP` }
+@replaceLog(next) {
+  Mk:save(saveKey, next)
+  if Json:stringify(Mk:load(saveKey)) != Json:stringify(next) {
+    Mk:dialog("保存できなかったにゃ", "このブラウザーの空き容量を確認してね。", "error")
+    return false
+  }
+  log = next
+  seaReady = false
+  refreshSeaAccess()
+  result = ""
+  lastTags = ""
+  lastBoast = ""
+  notice = ""
+  replacements = []
+  school = null
+  fishIndex = 0
+  rack = baitSlot
+  baitSelect = null
+  pickerTier = -1
+  tab = 0
+  return true
+}
+@resetLog() {
+  if busy { return null }
+  // 同時に届いたクリックにも、確認画面の操作権は一度だけ渡す。
+  let pending = [true]
+  var input = ""
+  let summary = logSummary(log)
+  let proceed = Ui:C:button({text: "初期化の最終確認へ", rounded: true, disabled: true, onClick: @(){
+    if busy || input != "初期化" || pending.pop() != true { return null }
+    busy = true
+    let confirmed = Mk:confirm("この日誌をすべて消しますか？", `{summary}{Str:lf}初期化すると、0投・0 NPからの再出発です。`, "warning")
+    var cleared = false
+    if confirmed {
+      if Json:stringify(Mk:load(saveKey)) != Json:stringify(log) {
+        Mk:dialog("日誌が更新されています", "Playを開き直して、最新の記録を確認してください。", "warning")
+      } else {
+        cleared = replaceLog(fresh())
+      }
+    }
+    busy = false
+    if cleared { title() } else { backupMenu() }
+  }})
+  frame([
+    ink("$[x2 :ablobcat_reading:]　**日誌の初期化**")
+    ink(summary)
+    Ui:C:text({text: "このブラウザーの採集帳・釣り場・道具と育成・NP・来場記録をすべて消します。元に戻すには、初期化前のバックアップコードが必要です。"})
+    buttons([
+      btn("やめる", @(){ if !busy && pending.pop() == true { backupMenu() } }, true)
+      btn("先にコードを書き出す", @(){ if !busy && pending.pop() == true { exportLog() } }, false)
+    ])
+    Ui:C:textInput({label: "確認のため「初期化」と入力", onInput: @(text){
+      if busy || pending.len == 0 { return null }
+      input = text
+      proceed.update({disabled: input != "初期化"})
+    }})
+    proceed
+  ])
 }
 @importLog() {
   if busy { return null }
@@ -1351,27 +1419,15 @@ let backupCover = "$[x2 :ablobcat_reading:]　**採集帳のバックアップ**
       if next == null {
         Mk:dialog("コードを読み取れなかったにゃ", `{gameTitle}のコードを先頭から最後まで貼り付けてね。`, "error")
       } else {
-        let summary = `🎣 {next.turns}投　·　絵文字 {Obj:keys(next.book).len}種　·　{points(next.coins)} NP`
+        let summary = logSummary(next)
         if Mk:confirm("この記録で上書きする？", `{summary}{Str:lf}今の日誌をこの記録で置き換えます。`, "warning") {
-          Mk:save(saveKey, next)
-          if Json:stringify(Mk:load(saveKey)) == Json:stringify(next) {
+          if replaceLog(next) {
             active = false
-            log = next
-            seaReady = false
-            refreshSeaAccess()
-            result = ""
-            lastTags = ""
-            lastBoast = ""
-            notice = ""
-            replacements = []
-            school = null
-            fishIndex = 0
             Mk:dialog("復元できたにゃ！", `:blobcat_happy:　{summary}`, "success")
             busy = false
             showTab(0)
             return null
           }
-          Mk:dialog("保存できなかったにゃ", "このブラウザーの空き容量を確認してね。", "error")
         }
       }
       busy = false
