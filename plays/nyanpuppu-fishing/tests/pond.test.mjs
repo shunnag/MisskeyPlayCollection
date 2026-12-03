@@ -121,20 +121,24 @@ test('first cast, named bait, mirrored tags and deliberate sharing from either s
   assert.equal(g.draft(), undefined);
   await g.click('釣り場へ');
   await g.click('強化');
-  await g.click('パンくず');
-  assert.equal(g.button('10個買う').get('disabled').value,true);
+  assert.equal(g.button('＋ パンくず').get('disabled').value,true);
   await g.click('釣り場へ');
   const first = g.click('投げる');
   await new Promise(resolve => setTimeout(resolve, 40));
   await g.call('fish',1);
   await first;
-  assert.deepEqual([g.log().coins,g.log().turns,g.log().stock[4][1]], [1,1,9]);
+  assert.deepEqual([g.log().coins,g.log().turns,g.log().stock[4][1]], [1,1,0]);
   assert.match(g.history.at(-1), /桟橋の長靴/);
   assert.match(g.history.at(-1), /タグ：長靴, ながぐつ/);
   assert.ok(g.history.some(s => s.includes('rotate.deg=-25')));
   assert.ok(g.history.some(s => s.includes('bounce.speed=0.45s :rain_boots:')));
   assert.ok(g.history.some(s => s.includes('x2 :rain_boots:') && s.includes('長靴、釣れたにゃ！') && s.includes(':blobcat_kirakira:')));
   assert.ok(g.draft().includes(':rain_boots:') && g.draft().endsWith('#釣りにゃぷ日誌 ' + playUrl));
+  for (let i=0;i<2;i++) await g.call('land',await g.roll(0,[]));
+  await g.click('強化');
+  await g.click('＋ パンくず');
+  assert.equal(g.log().stock[4][1],10);
+  await g.click('釣り場へ');
   await g.call('land', caught(cheeks,23));
   await g.call('pond');
   assert.ok(g.history.at(-1).includes('タグ：' + words.join(', ')));
@@ -153,9 +157,9 @@ test('first cast, named bait, mirrored tags and deliberate sharing from either s
   await g.click('釣り場へ');
   await g.click('落とす');
   assert.ok(g.history.some(s => s.includes('position.y=-0.4')));
-  assert.equal(g.log().stock[4][1],7);
+  assert.equal(g.log().stock[4][1],8);
   const again = await open(g.store,sample,testCatalog);
-  assert.equal(again.log().visits,1);
+  assert.equal(again.log().visits,0);
   assert.equal(again.log().worn[4],0);
 });
 
@@ -418,15 +422,18 @@ test('JST midnight, skipped visits, seventh stamp, and weekly school reset on Mo
   const sunday = Date.parse('2026-12-06T23:59:59+09:00');
   const now = t.mock.method(Date,'now',()=>sunday);
   const g = await open({},sample,testCatalog);
-  assert.equal(g.dialogs.length,1);
-  assert.deepEqual([g.dialogs[0].title,g.dialogs[0].kind,g.dialogs[0].savedVisit],['ログインボーナス','success',1]);
-  assert.match(g.dialogs[0].body,/パンくず ×10/);
+  assert.deepEqual([g.dialogs.length,g.store[key].day,g.log().visits,g.log().owned[4],g.log().stock[4][1]], [0,await g.call('japanDay'),0,0,0]);
+  assert.equal((await open(g.store)).dialogs.length,0);
+  assert.deepEqual(await g.call('unpackLog',await g.call('packLog',g.log())),g.log());
   const sundayWeek = await g.call('week',await g.call('japanDay'));
   now.mock.mockImplementation(()=>sunday+1000);
   await g.click('釣りをする');
-  assert.equal(g.log().visits,2);
+  assert.equal(g.log().visits,1);
+  assert.deepEqual([g.dialogs[0].title,g.dialogs[0].kind,g.dialogs[0].savedVisit],['ログインボーナス','success',1]);
+  assert.match(g.dialogs[0].body,/パンくず ×10/);
+  assert.equal((await open(g.store)).dialogs.length,0);
   assert.equal(await g.call('week',await g.call('japanDay')),sundayWeek+1);
-  for (let visit=3;visit<=7;visit++) {
+  for (let visit=2;visit<=7;visit++) {
     now.mock.mockImplementation(()=>sunday+dayMs*(visit+2));
     await g.call('title');
   }

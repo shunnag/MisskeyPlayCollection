@@ -53,6 +53,7 @@ var viewing = 0
 var selected = 0
 var shelf = []
 
+@japanDay() { Math:floor((Date:now() + 32400000) / 86400000) }
 @fresh() {
   let old = Mk:load("nyapond-logbook-v1")
   let state = {coins: 0, turns: 0, owned: [0,0,0,0,0], worn: [0,0,0,0,0], stock: [[],[],[],[],[]], book: {}, events: {}, day: -1, visits: 0, shoalWeek: -1}
@@ -61,6 +62,9 @@ var shelf = []
     state.turns = old.turns
     state.owned = old.owned
     state.worn = old.worn
+  } else {
+    // 新しい日誌は開始日だけ記録し、翌日以降の来場から数える。
+    state.day = japanDay()
   }
   for let slot, 5 {
     if slot > 0 {
@@ -84,6 +88,7 @@ for let i, levelCap - 1 {
 @save() { Mk:save(saveKey, log) }
 if Core:type(log.levels) != "arr" {
   log.levels = gear.slice(0, baitSlot).map(@(g){ g.items.map(@(item){ 1 }) })
+  save()
 } elif log.levels.len > baitSlot {
   // 旧版の餌に使った育成費を返し、払い戻しと餌のレベル欄の削除を一緒に保存する。
   each let level, log.levels[baitSlot] {
@@ -95,7 +100,6 @@ if Core:type(log.levels) != "arr" {
   log.levels = log.levels.slice(0, baitSlot)
   save()
 }
-@japanDay() { Math:floor((Date:now() + 32400000) / 86400000) }
 @week(day) { Math:floor((day + 3) / 7) }
 let seasonalGifts = [":blobcat_snowman:", ":meowblush:", ":ohana_tulip:", ":sakura:", ":clover:", ":rain_boots:", ":asagao_cyan:", ":blobcat_swim:", ":asagao_violet:", ":blobcappa_pumpkin:", ":maple_cookie:", ":ablobcatsnowjoy:"]
 @repairTackle() {
