@@ -160,6 +160,8 @@ let baitSlot = 4
     }
   }
   state.levels = initialLevels()
+  state.spent = 0
+  state.drinks = 0
   state.visitedPlaces = legacyPlaces(state)
   state.placeViews = emptyViews()
   return state
@@ -179,6 +181,8 @@ for let i, levelCap - 1 {
   practiceCosts.push(practiceCosts[i] + Math:ceil(cost / 10))
 }
 @save() { Mk:save(saveKey, log) }
+let migrateStamina = !Obj:has(log, "spent")
+if migrateStamina { log.spent = 0; log.drinks = 0 }
 let migratePlaces = !Obj:has(log, "visitedPlaces")
 if migratePlaces { log.visitedPlaces = legacyPlaces(log) }
 let migrateViews = !Obj:has(log, "placeViews")
@@ -196,7 +200,7 @@ if Core:type(log.levels) != "arr" {
   }
   log.levels = log.levels.slice(0, baitSlot)
   save()
-} elif Core:type(loaded) != "obj" || migratePlaces || migrateViews { save() }
+} elif Core:type(loaded) != "obj" || migratePlaces || migrateViews || migrateStamina { save() }
 @week(day) { Math:floor((day + 3) / 7) }
 let seasonalGifts = [":blobcat_snowman:", ":meowblush:", ":ohana_tulip:", ":sakura:", ":clover:", ":rain_boots:", ":asagao_cyan:", ":blobcat_swim:", ":asagao_violet:", ":blobcappa_pumpkin:", ":maple_cookie:", ":ablobcatsnowjoy:"]
 @repairTackle() {
@@ -216,6 +220,8 @@ let seasonalGifts = [":blobcat_snowman:", ":meowblush:", ":ohana_tulip:", ":saku
   let day = japanDay()
   if day <= log.day { return null }
   log.day = day
+  log.spent = 0
+  log.drinks = 0
   log.visits += 1
   let weekly = log.visits % 7 == 0
   // owned は装備中の品や在庫数とは別に残る、これまでに入手した最高段階。
@@ -276,6 +282,16 @@ let seasonalGifts = [":blobcat_snowman:", ":meowblush:", ":ohana_tulip:", ":saku
   return false
 }
 @points(n) { `{Math:floor(n / 10)}.{n % 10}` }
+@staminaCap(state) {
+  let strength = state.levels[0].slice(0, state.owned[0] + 1).reduce(@(sum, lv){ sum + lv }, 0)
+  return Math:max(10, Math:floor(strength / 10))
+}
+@staminaLeft() { staminaCap(log) - (if japanDay() > log.day { 0 } else { log.spent }) }
+@staminaLabel() { `♥ 体力 {staminaLeft()}/{staminaCap(log)}` }
+@drinkPrice() {
+  let count = if japanDay() > log.day { 0 } else { log.drinks }
+  return Math:pow(2, Math:pow(2, count))
+}
 // 万分率。腕・竿・糸・針の各1レベルで0.10ポイント上がる。
 @priorityRate(equipped) {
   let gainedLevels = log.levels.reduce(@(sum, row, slot){ sum + row[equipped[slot]] - 1 }, 0)
@@ -572,6 +588,12 @@ var seaReady = false
   let pay = prizes[z] + z * log.worn[0] + (if method == 1 { z * 2 } else { 0 })
   return {section: method, name: name, icon: `:{name}:`, wordCatch: wordCatch, story: "", pay: pay, size: length}
 }
+@castHaul(method, draw) {
+  if staminaLeft() < 1 { return null }
+  let haul = roll(method, draw)
+  if haul.section != -1 { log.spent += 1 }
+  return haul
+}
 @record(name, size) {
   let key = seaKey(name)
   let stats = Obj:get(log.book, key)
@@ -684,7 +706,18 @@ let wearSigns = [
 @ink(s) { Ui:C:mfm({text: `<center>{s}</center>`}) }
 @buttons(rows) { Ui:C:buttons({buttons: rows}) }
 @btn(label, action, primary) { {text: label, onClick: action, primary: primary, rounded: true} }
-@frame(children) { Ui:render([Ui:C:container({align: "center", children: children})]) }
+var stopClock = null
+@watchMidnight(refresh = null) {
+  if stopClock != null { stopClock(); stopClock = null }
+  if refresh != null && log.day == japanDay() && (log.spent > 0 || log.drinks > 0) {
+    let delay = (log.day + 1) * 86400000 - 32400000 - Date:now()
+    stopClock = Async:timeout(Math:max(1, delay), @(){ if !busy { refresh() } })
+  }
+}
+@frame(children, refresh = null) {
+  watchMidnight(refresh)
+  Ui:render([Ui:C:container({align: "center", children: children})])
+}
 @wallet() { `🪙 **{points(log.coins)}**` }
 
 // 春の波止場。空、雲、遠景、桜、木肌、波、浅瀬を水域に合わせて着彩する。
@@ -804,7 +837,7 @@ let pondView = Ui:C:container({align: "center", children: [
   buttons([btn("コレクション", @(){ openAlbum() }, false), btn("タイトルへ", @(){ title() }, false)]), pondCatch
 ]})
 @pondCaption(label) {
-  pondHeading.update({text: `<center>**{label}**　{wallet()}</center>`})
+  pondHeading.update({text: `<center>**{label}**　{wallet()}　<small>{staminaLabel()}</small></center>`})
 }
 @pondArt(z, cat, water, stage) {
   // 常連の魚影は全コマで同じ行に残し、水しぶきだけの瞬間にも行の高さを保つ。
@@ -920,25 +953,32 @@ let pondView = Ui:C:container({align: "center", children: [
   }, true))
   return [ink(`:blobcatthinking:　**{lossMessage(item)}**{Str:lf}次の{gear[slot].name}はどうする？`), buttons(options)]
 }
-@pond(refreshCatch = true) {
+@pond(refreshCatch = true, midnight = false) {
   if busy { return null }
   busy = true
-  checkIn()
+  if !midnight { checkIn() }
   let z = zone()
   let spot = currentPlace(z)
-  let newView = arrive(spot)
+  let newView = !midnight && arrive(spot)
   let place = if spot == seaPlace { `{zones[z]}　✧ {zones[spot]}` } else { zones[z] }
   let sparkle = if newView { "✦ " } else { "" }
-  pondCaption(`{place}　<small>{sparkle}{postcards[spot][log.placeViews[spot].stage][0]}</small>`)
+  let tired = staminaLeft() == 0
+  let caption = if tired { "疲れて竿を振れないにゃ……" } else { `{sparkle}{postcards[spot][log.placeViews[spot].stage][0]}` }
+  pondCaption(`{place}　<small>{caption}</small>`)
   let available = gear.some(@(g, i){
     if log.owned[i] < g.costs.len && nextItemReady(i) && g.costs[log.owned[i]] <= log.coins { return true }
     if i == baitSlot { return false }
     let level = log.levels[i][log.worn[i]]
     return level < levelCap && trainingPrice(level, 1, i, log.worn[i]) <= log.coins
   })
-  scene(spot, 0, 0)
+  if tired {
+    let cat = if log.drinks % 2 == 0 { ":ablob_hotmelt:" } else { ":blob_mu:" }
+    drawPond(spot, cat, flowers[spot])
+  } else { scene(spot, 0, 0) }
   let actions = if replacements.len > 0 { replacementActions(replacements[0]) } else {
-    castButtons.update({buttons: [btn("投げる", @(){ fish(1) }, false), btn("落とす", @(){ fish(0) }, true), btn(if available { "強化 ✦" } else { "強化" }, openShop, false)]})
+    castButtons.update({buttons: if tired { [btn("強化・回復薬", openShop, true)] } else {
+      [btn("投げる", @(){ fish(1) }, false), btn("落とす", @(){ fish(0) }, true), btn(if available { "強化 ✦" } else { "強化" }, openShop, false)]
+    }})
     [castButtons]
   }
   pondActions.update({children: actions})
@@ -954,6 +994,7 @@ let pondView = Ui:C:container({align: "center", children: [
   }
   tackleFolder.update({children: [ink(loadout.join(Str:lf))]})
   if refreshCatch { showCatch() }
+  watchMidnight(@(){ pond(false, true) })
   Ui:render([pondView])
   busy = false
 }
@@ -978,12 +1019,14 @@ let pondView = Ui:C:container({align: "center", children: [
   if busy || replacements.len > 0 { return null }
   busy = true
   checkIn(false)
+  if staminaLeft() == 0 { busy = false; pond(); return null }
   let z = currentPlace(zone())
   for let i, 3 {
     scene(z, method, i + 1)
     Core:sleep([240, 320, 180][i])
   }
-  let haul = roll(method, Math:rnd)
+  let haul = castHaul(method, Math:rnd)
+  if haul == null { busy = false; pond(); return null }
   if haul.section == -1 { land(haul) } else { reelIn(z, haul) }
   busy = false
   pond(haul.section == -1)
@@ -1047,9 +1090,25 @@ let pondView = Ui:C:container({align: "center", children: [
   save()
   shop()
 }
-@shop() {
+@drink(quote) {
+  if busy { return false }
+  busy = true
+  checkIn(false)
+  let price = drinkPrice()
+  let bought = log.spent > 0 && price == quote && log.coins >= price * 10
+  if bought {
+    log.coins -= price * 10
+    log.spent = 0
+    log.drinks += 1
+    save()
+  }
+  busy = false
+  shop(false, bought)
+  return bought
+}
+@shop(midnight = false, recovered = false) {
   if busy { return null }
-  checkIn()
+  if !midnight { checkIn() }
   let slot = rack
   let g = gear[slot]
   let n = log.owned[slot]
@@ -1068,9 +1127,11 @@ let pondView = Ui:C:container({align: "center", children: [
     let mark = if choice == tier { "　✓" } elif choice == worn && (slot != baitSlot || choice > 0) { "　使用中" } else { "" }
     options.push(btn(`{name}{mark}`, @(){ choose(slot, choice) }, choice == tier))
   }
+  let clerk = if recovered { ":blobcat_beer_drinking:" } else { shopCats[slot] }
+  let heading = if recovered { "体力が全回復したにゃ！" } else { "道具屋" }
   let panel = [
-    ink(`**道具屋**　{wallet()}`)
-    plate(6, `{shelfProps[slot]}　$[position.y=-1 $[x2 {shopCats[slot]}]]　{g.icon}`)
+    ink(`**{heading}**　{wallet()}　<small>{staminaLabel()}</small>`)
+    plate(6, `{shelfProps[slot]}　$[position.y=-1 $[x2 {clerk}]]　{g.icon}`)
     buttons(gear.map(@(item, i){ btn(item.name, @(){ setRack(i) }, i == slot) }))
     buttons(options)
     ink(`**{label}**{status}{detail}`)
@@ -1103,8 +1164,11 @@ let pondView = Ui:C:container({align: "center", children: [
   let power = log.worn.reduce(@(sum, lv){sum + lv}, 0)
   let nextWater = if z < 4 { ` → {zones[z + 1]} {power}/{thresholds[z + 1]}` } else { "" }
   panel.push(ink(`<small>{flowers[z]} {zones[z]}{nextWater}</small>`))
+  let potion = drinkPrice()
+  let priceTag = if potion > 9007199254740991 { "2⁶⁴" } else { `{potion}` }
+  panel.push(Ui:C:button({text: `回復薬を飲む（全回復）　{priceTag} NP`, rounded: true, disabled: staminaLeft() == staminaCap(log) || log.coins < potion * 10, onClick: @(){ drink(potion) }}))
   panel.push(buttons([btn("釣り場へ", pond, false)]))
-  frame(panel)
+  frame(panel, @(){ shop(true) })
 }
 let bookCovers = [":ablobcat_reading:", ":blobcat_shocking:", ":blobcat_fishing:"]
 let bookStamps = [":clover:", ":murakamisan_shock:", ":sakura:"]
@@ -1259,7 +1323,7 @@ var albumProgress = ""
   }
 }
 
-// 先頭11項目と辞書は固定。NYAF2 は訪問順、NYAF3 は景色と釣果を末尾に加える。
+// 先頭11項目と辞書は固定。訪問順、景色、当日の消費体力・薬の購入数を末尾に加える。
 let backupWords = [
   ['],"e/', "!"], ['{"e/', "@"], ['":[1,', "~"], ['":[', "|"],
   ["blobcat", "#"], ["murakamisan", "$"], ["meow", "%"], ["blob", "^"], ["petthe", "&"],
@@ -1275,10 +1339,10 @@ let backupWords = [
   return rng(0, 4294967295).to_hex()
 }
 @packLog(state) {
-  var body = Json:stringify([state.coins, state.turns, state.owned, state.worn, state.stock, state.levels, state.day, state.visits, state.shoalWeek, state.events, state.book, state.visitedPlaces, state.placeViews])
+  var body = Json:stringify([state.coins, state.turns, state.owned, state.worn, state.stock, state.levels, state.day, state.visits, state.shoalWeek, state.events, state.book, state.visitedPlaces, state.placeViews, state.spent, state.drinks])
   each let word, backupWords { body = body.replace(word[0], word[1]) }
   body = mirrorCode(body)
-  return `NYAF3.{codeCheck(body)}.{body}`
+  return `NYAF4.{codeCheck(body)}.{body}`
 }
 @whole(n, low, high) {
   return Core:type(n) == "num" && n >= low && n <= high && n == Math:floor(n)
@@ -1303,6 +1367,7 @@ let backupWords = [
     if slot < baitSlot && (!rows(s.levels[slot], n) || !s.levels[slot].every(@(v){ whole(v, 1, levelCap) })) { return false }
   }
   if Core:type(s.events) != "obj" || Core:type(s.book) != "obj" { return false }
+  if !whole(s.spent, 0, staminaCap(s)) || !whole(s.drinks, 0, 6) { return false }
   if !rows(s.placeViews, zones.len) { return false }
   for let spot, zones.len {
     let view = s.placeViews[spot]
@@ -1334,7 +1399,7 @@ let backupWords = [
 @unpackLog(text) {
   if Core:type(text) != "str" || text.charcode_at(8388608) != null { return null }
   let parts = text.trim().replace(Str:lf, "").replace(Str:from_codepoint(13), "").split(".")
-  if parts.len != 3 || !["NYAF1", "NYAF2", "NYAF3"].incl(parts[0]) || parts[2] == "" { return null }
+  if parts.len != 3 || !["NYAF1", "NYAF2", "NYAF3", "NYAF4"].incl(parts[0]) || parts[2] == "" { return null }
   if codeCheck(parts[2]) != parts[1] { return null }
   var body = mirrorCode(parts[2])
   for let i, backupWords.len {
@@ -1343,9 +1408,12 @@ let backupWords = [
   }
   let v = Json:parse(body)
   let legacy = parts[0] == "NYAF1"
-  let hasViews = parts[0] == "NYAF3"
-  if !rows(v, if legacy { 11 } elif hasViews { 13 } else { 12 }) { return null }
+  let hasStamina = parts[0] == "NYAF4"
+  let hasViews = parts[0] == "NYAF3" || hasStamina
+  if !rows(v, if legacy { 11 } elif hasStamina { 15 } elif hasViews { 13 } else { 12 }) { return null }
   let s = {coins: v[0], turns: v[1], owned: v[2], worn: v[3], stock: v[4], levels: v[5], day: v[6], visits: v[7], shoalWeek: v[8], events: v[9], book: v[10], visitedPlaces: if legacy { [] } else { v[11] }, placeViews: if hasViews { v[12] } else { emptyViews() }}
+  s.spent = if hasStamina { v[13] } else { 0 }
+  s.drinks = if hasStamina { v[14] } else { 0 }
   if !validLog(s) { return null }
   if legacy { s.visitedPlaces = legacyPlaces(s) }
   return s

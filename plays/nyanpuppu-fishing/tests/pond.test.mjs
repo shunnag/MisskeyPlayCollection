@@ -25,6 +25,7 @@ async function open(store = {}, raw = null, catalog = [], fetched = null, save =
   let answer = false;
   let current;
   let root;
+  let midnightTimer;
   const refresh = () => {
     current = props(root);
     if (save) history.push(current.map(v => v.value.get('text')?.value ?? '').join('\n'));
@@ -74,6 +75,15 @@ async function open(store = {}, raw = null, catalog = [], fetched = null, save =
     });
   }
   const vm = new Interpreter(host, {irqRate: 0});
+  // Keep the next midnight callback on the game's clock, independent of the Node process clock.
+  vm.vars['Async:timeout'].value = values.FN_NATIVE(([delay,callback]) => {
+    const handle = {delay:delay.value,callback};
+    midnightTimer = handle;
+    return values.FN_NATIVE(() => {
+      if (midnightTimer === handle) midnightTimer = undefined;
+      return values.NULL;
+    });
+  });
   await vm.exec(program);
   const invoke = (name, ...args) => vm.execFnSimple(vm.scope.get(name), args);
   const button = label => {
@@ -84,6 +94,8 @@ async function open(store = {}, raw = null, catalog = [], fetched = null, save =
   const baitPicker = () => current.find(w => w.value.get('label')?.value === '🍮 餌を替える')?.value;
   return {
     history, dialogs, confirmations, store, button, invoke,
+    midnightDelay: () => midnightTimer?.delay,
+    fireMidnight: () => vm.execFnSimple(midnightTimer.callback,[]),
     folder: () => current.find(w => w.value.get('title')?.value === '🎣 今の装備').value,
     baitPicker, selectBait: tier => vm.execFnSimple(baitPicker().get('onChange'), [values.STR(String(tier))]),
     titleHeading: () => current.find(w => w.value.get('text')?.value.includes('釣りにゃぷ日誌')).value,
@@ -133,6 +145,105 @@ const testCatalog = [{name: cheeks, aliases: JSON.stringify(words)}, {name: 'rai
 const caught = (name, size, section = 0) => ({name, section, icon: ':' + name + ':', size, pay: 4});
 const knownTackle = (worn, coins = 0) => ({coins, turns: 3, owned: [...worn], worn: [...worn], book: {}});
 const dayMs = 86_400_000;
+
+test('both casts consume one stamina, show exhaustion and reopen across JST midnight on the pond', async t => {
+  let now=Date.parse('2026-12-03T23:59:55+09:00');
+  t.mock.method(Date,'now',()=>now);
+  const previous=(await open({},sample)).log();
+  delete previous.spent;
+  delete previous.drinks;
+  const g=await open({[key]:previous},sample);
+  assert.equal(await g.call('staminaLeft'),10);
+  const views = Array(6).fill('}]|sdnif",0:"level",0:"egats"{').join(',');
+  const old = 'NYAF3.96fe356b.]]'+views+'[,][,}{,}{,1-,0,09702,]+,+,]1,1,1,1,1,1,1[,+[,]*,*,*,]0,0,0,0,0,0,0[,][[,*,*,16,97[';
+  const imported = await g.call('unpackLog',old);
+  assert.deepEqual([imported.coins,imported.turns,imported.spent,imported.drinks],[79,61,0,0]);
+  await g.click('釣りをする');
+  const draw=values.FN_NATIVE(([a])=>a);
+  for (let i=0;i<8;i++) await g.invoke('land',await g.invoke('castHaul',values.NUM(0),draw));
+  await g.click('投げる');
+  await g.click('落とす');
+  const last=g.log();
+  assert.equal(last.spent,10);
+  assert.equal(last.turns,10);
+  assert.match(g.history.at(-1),/疲れて竿を振れないにゃ/);
+  assert.match(g.history.at(-1),/:ablob_hotmelt:/);
+  assert.doesNotMatch(g.history.at(-1),/\n投げる\n/);
+  for (const method of [0,1]) await g.call('fish',method);
+  assert.deepEqual(g.log(),last);
+  assert.equal((await open(g.store,sample)).field('spent'),10);
+  assert.equal(g.midnightDelay(),5000);
+  now+=5000;
+  await g.fireMidnight();
+  assert.match(g.history.at(-1),/体力 10\/10/);
+  assert.doesNotMatch(g.history.at(-1),/疲れて竿を振れない/);
+  assert.equal(g.log().visits,last.visits);
+  await g.click('落とす');
+  assert.equal(g.log().spent,1);
+  assert.equal(g.log().visits,last.visits+1);
+});
+
+test('owned strength levels grant permanent capacity and a failed sea lookup is free',async () => {
+  const seed=(await open({[oldKey]:knownTackle([2,5,0,0,0],100000)},sample)).log();
+  seed.levels[0]=[50,59,10,100,100];
+  seed.worn[0]=0;
+  seed.spent=10;
+  const g=await open({[key]:seed},sample);
+  assert.equal(await g.call('staminaLeft'),1);
+  await g.call('train',0,2,10,1);
+  assert.equal(await g.call('staminaLeft'),2);
+  await g.call('equip',0,2);
+  assert.equal(await g.call('staminaLeft'),2);
+  const draw=values.FN_NATIVE(([lo,hi])=>hi);
+  const haul=await g.invoke('castHaul',values.NUM(1),draw);
+  assert.equal(haul.value.get('section').value,-1);
+  assert.equal(g.field('spent'),10);
+  seed.owned[0]=4;
+  seed.levels[0].fill(100);
+  assert.equal(await g.call('staminaCap',seed),50);
+});
+
+test('recovery drinks fully refill, square the NP price and keep same-day backup and shop state',async t => {
+  let now=Date.parse('2026-12-03T23:59:55+09:00');
+  t.mock.method(Date,'now',()=>now);
+  const seed=(await open({},sample)).log();
+  seed.coins=50000000000;
+  const g=await open({[key]:seed},sample);
+  await g.call('openShop');
+  assert.equal(g.button('回復薬').get('disabled').value,true);
+  const draw=values.FN_NATIVE(([lo])=>lo);
+  for (const [bought,price] of [2,4,16,256,65536,4294967296].entries()) {
+    await g.invoke('land',await g.invoke('castHaul',values.NUM(0),draw));
+    await g.call('shop');
+    assert.ok(g.button('回復薬').get('text').value.includes(price+' NP'));
+    if (bought) assert.equal(await g.call('drink',2),false);
+    const balance=g.field('coins');
+    await g.click('回復薬');
+    assert.equal(g.field('coins'),balance-price*10);
+    assert.equal(g.field('drinks'),bought+1);
+    assert.equal(await g.call('staminaLeft'),10);
+    assert.match(g.history.at(-1),/体力が全回復したにゃ！.*:blobcat_beer_drinking:/s);
+    assert.equal(await g.call('drink',price),false);
+  }
+  const packed=await g.call('packLog',g.log());
+  const restored=await open({[key]:await g.call('unpackLog',packed)},sample);
+  assert.equal(restored.field('drinks'),6);
+  assert.equal(restored.field('spent'),0);
+  await g.invoke('land',await g.invoke('castHaul',values.NUM(0),draw));
+  await g.call('shop');
+  assert.match(g.button('回復薬').get('text').value,/2⁶⁴/);
+  assert.equal(g.button('回復薬').get('disabled').value,true);
+  now+=5000;
+  await g.fireMidnight();
+  assert.match(g.button('回復薬').get('text').value,/　2 NP/);
+  assert.equal(g.button('回復薬').get('disabled').value,true);
+  const poor=await open({[key]:{...seed,day:g.field('day')+1,spent:10,drinks:1,coins:39}},sample);
+  await poor.click('釣りをする');
+  assert.match(poor.history.at(-1),/:blob_mu:/);
+  await poor.click('強化');
+  assert.equal(await poor.call('drink',4),false);
+  assert.equal(poor.field('coins'),39);
+});
 
 test('pond equipment folds away and the bait picker equips only available bait without consuming it', async () => {
   const start = await open({[oldKey]:knownTackle([1,1,1,1,3])}, sample);
@@ -1365,6 +1476,7 @@ async function simulate({catalog, tides, castsPerDay, seed, invest, setDate, cas
   let trainingBudget = 0;
   let bonusTotal = 0;
   let spending = 0;
+  let potions = 0;
   let maxed = false;
   for (; day < 10000; day++) {
     setDate(firstDay+day*dayMs);
@@ -1431,9 +1543,14 @@ async function simulate({catalog, tides, castsPerDay, seed, invest, setDate, cas
         }
       }
       const deep=equipped[1]>=5;
+      if (await g.call('staminaLeft')===0) {
+        const price=await g.call('drinkPrice');
+        if (price>16 || !await g.call('drink',price)) break;
+        potions++;
+      }
       if (deep) milestones.sea ??= day+1;
       const before=g.field('coins');
-      const haul=await g.invoke('roll',values.NUM(deep || castBeforeSea ? 1 : 0),draw);
+      const haul=await g.invoke('castHaul',values.NUM(deep || castBeforeSea ? 1 : 0),draw);
       const section=haul.value.get('section').value;
       const names=section===4 ? haul.value.get('names').value.map(e=>e.value)
         : [0,1,2].includes(section) ? [haul.value.get('name').value] : [];
@@ -1464,7 +1581,7 @@ async function simulate({catalog, tides, castsPerDay, seed, invest, setDate, cas
         assert.equal(await again.call('seaProgress'),target.length+' / '+catalog.length);
         await again.click('最後');
         assert.ok(again.draft().includes(playUrl));
-        return {seed,castsPerDay,invest,days:day+1,...milestones,level:minEquipped(),firstNP:bonusTotal/10,trainingNP:spending/10};
+        return {seed,castsPerDay,invest,days:day+1,...milestones,potions,level:minEquipped(),firstNP:bonusTotal/10,trainingNP:spending/10};
       }
     }
   }
@@ -1519,7 +1636,7 @@ test('backup controls transfer the complete log across browsers only after confi
   await original.click('バックアップ・復元');
   await original.click('コードを書き出す');
   const code = original.code();
-  assert.match(code, /^NYAF3\./);
+  assert.match(code, /^NYAF4\./);
   assert.ok(!code.includes('rain_boots') && !code.includes('54321'));
   assert.ok(code.length < JSON.stringify(saved).length);
   assert.deepEqual(original.store[key], saved);
@@ -1653,6 +1770,7 @@ test('backup rejects malformed checksummed records and accepts empty and overdue
     s=>s.placeViews[2].stage=1, s=>{s.visitedPlaces=[0]; s.placeViews[0]={stage:0,level:5,finds:['missing']};},
     s=>{s.visitedPlaces=[2]; s.book['e/fugu']=[2,7]; s.placeViews[2]={stage:1,level:50,finds:['fugu','fugu']};},
     s=>s.worn[1]=7, s=>s.stock.pop(), s=>s.stock[4][1]=-2,
+    s=>s.spent=11, s=>s.spent=-1, s=>s.spent=0.5, s=>s.drinks=7, s=>s.drinks=-1,
     s=>s.levels[0][2]=101, s=>s.events.E99=1, s=>s.coins=0.5,
     s=>s.book['e/bad/name']=[1,2], s=>s.book['e/bad name']=[1,0],
     s=>s.book['e/a']=[0,1], s=>s.book['e/']=[1,0], s=>s.book['e/bad']=[1]
