@@ -115,7 +115,7 @@ let seasonalGifts = [":blobcat_snowman:", ":meowblush:", ":ohana_tulip:", ":saku
     }
   }
 }
-@checkIn() {
+@checkIn(showGift = true) {
   let day = japanDay()
   if day <= log.day { return null }
   log.day = day
@@ -139,7 +139,7 @@ let seasonalGifts = [":blobcat_snowman:", ":meowblush:", ":ohana_tulip:", ":saku
   }
   save()
   let host = if weekly { ":syuilo_mama:" } else { ":blobcat_happy:" }
-  frame([plate(if weekly { 6 } else { 0 }, `$[position.y=-1.6 $[x2 {host}]]　🎁　{present}`)])
+  if showGift { frame([plate(if weekly { 6 } else { 0 }, `$[position.y=-1.6 $[x2 {host}]]　🎁　{present}`)]) }
   Mk:dialog("ログインボーナス", message, "success")
 }
 @zone() {
@@ -495,6 +495,15 @@ let shelfProps = [":blobcatboopblush:", ":fugu:", ":silver_ingot:", ":crab:", ":
   let front = `$[position.y={height} {actors}]`
   return Ui:C:mfm({size: 0.85, text: `<center>{backdrop(index)}{Str:lf}{front}</center>`})
 }
+let pondView = Ui:C:container({align: "center", children: []})
+let pondPicture = Ui:C:mfm({text: "", size: 0.85})
+let pondActions = Ui:C:container({align: "center", children: []})
+@drawPond(z, cat, water) {
+  // 釣り人と水面は別々に中央から配置する。釣果の幅で立ち位置が変わらない。
+  let angler = `$[position.x=-4.5,y=-6.2 $[x2 {cat}]]`
+  let surface = `$[position.x=2,y=-6 {water}]`
+  pondPicture.update({text: `<center>{backdrop(z)}{Str:lf}{angler}{Str:lf}{surface}</center>`})
+}
 @scene(z, method, phase) {
   let cat = if phase == 3 { "$[jump.speed=0.55s :blobcat_fishing:]" } else { ":blobcat_fishing:" }
   let near = if phase == 0 { flowers[z] } else { "$[bounce.speed=0.65s 🔴]" }
@@ -503,34 +512,46 @@ let shelfProps = [":blobcatboopblush:", ":fugu:", ":silver_ingot:", ":crab:", ":
     elif method == 1 && phase == 2 { `　　{visitor}　$[bounce.speed=0.6s 🔴]` }
     elif phase == 1 { `$[position.y=-0.4 ┊]　　　{visitor}` }
     else { `{near}　　　{visitor}` }
-  return plate(z, `$[position.y=-1.9 $[x2 {cat}]]　{water}`)
+  drawPond(z, cat, water)
 }
 @reelIn(z, haul) {
   let faces = if haul.section == 4 { haul.names.slice(0, 3).map(@(name){ `:{name}:` }) } else { [haul.icon] }
   let surprise = haul.section == 3
   let spray = if surprise { "💥" } else { "💦" }
-  let angler = "$[position.y=-1.9 $[x2 :blobcat_fishing:]]"
-  frame([plate(z, `{angler}　$[shake.speed=0.35s {spray}]$[bounce.speed=0.45s {faces[0]}]{spray}`)])
+  drawPond(z, ":blobcat_fishing:", `$[shake.speed=0.35s {spray}]$[bounce.speed=0.45s {faces[0]}]{spray}`)
   land(haul)
   Core:sleep(200)
   let cat = if surprise { ":blobcat_shocking:" } else { ":blobcat_kirakira:" }
   let spark = if surprise { "⁉" } else { "✦" }
   let prize = `$[position.y=-1.4 $[tada.speed=0.65s $[x2 {faces.join(" ")}]]]`
-  let landing = [
-    plate(z, `$[position.y=-1.9 $[jump.speed=0.55s $[x2 {cat}]]]　{spark}{prize}{spark}`)
-    ink(`$[tada.speed=0.7s **{catchCall(haul)}**]`)
-  ]
+  drawPond(z, `$[jump.speed=0.55s {cat}]`, `{spark}{prize}{spark}`)
+  let landing = [ink(`$[tada.speed=0.7s **{catchCall(haul)}**]`)]
   if notice != "" { landing.push(ink(`<small>{notice}</small>`)) }
-  frame(landing)
+  pondActions.update({children: landing})
   Core:sleep(970)
 }
 @seaRod() { log.worn[1] >= 5 }
+@journalHeading() {
+  var best = 1
+  for let slot, baitSlot {
+    for let tier, log.owned[slot] + 1 { best = Math:max(best, log.levels[slot][tier]) }
+  }
+  var heading = gameTitle
+  if best > 1 {
+    let left = if best >= 75 { ":meteor_falling:" } else { ":sakura:" }
+    let right = if best == levelCap { ":blobcat_king:" } elif best >= 25 { ":blobcat_swim:" } else { ":sakura:" }
+    let star = if best >= 50 { "$[fg.color=C99540 ✦]" } else { "" }
+    heading = `{star}{left} {gameTitle} {right}{star}`
+  }
+  return Ui:C:mfm({text: heading, size: 1.25, font: "serif", bold: true})
+}
 @title() {
   if busy { return null }
   checkIn()
   let panel = [
     plate(0, "$[position.y=-1.9 $[x2 :blobcat_fishing:]]　$[jelly.speed=3s :blobcat_swim:]　:sakura:")
-    ink(`$[font.serif **{gameTitle}**]{Str:lf}にゃんぷっぷ〜、今日はなに釣る？`)
+    journalHeading()
+    Ui:C:text({text: "にゃんぷっぷ〜、今日はなに釣る？"})
     buttons([btn("釣りをする", pond, true), btn("コレクション", openAlbum, false)])
   ]
   frame(panel)
@@ -547,10 +568,12 @@ let shelfProps = [":blobcatboopblush:", ":fugu:", ":silver_ingot:", ":crab:", ":
     return level < levelCap && trainingPrice(level, 1) <= log.coins
   })
   let bait = log.worn[4]
+  scene(if seaRod() { 5 } else { z }, 0, 0)
+  pondActions.update({children: [buttons([btn("投げる", @(){ fish(1) }, false), btn("落とす", @(){ fish(0) }, true), btn(if available { "強化 ✦" } else { "強化" }, openShop, false)])]})
   let panel = [
     ink(`**{place}**　{wallet()}`)
-    scene(if seaRod() { 5 } else { z }, 0, 0)
-    buttons([btn("投げる", @(){ fish(1) }, false), btn("落とす", @(){ fish(0) }, true), btn(if available { "強化 ✦" } else { "強化" }, openShop, false)])
+    pondPicture
+    pondActions
   ]
   if bait > 0 {
     panel.push(ink(`<small>🍮 {gear[4].items[bait]} ×{log.stock[4][bait]}</small>`))
@@ -568,24 +591,24 @@ let shelfProps = [":blobcatboopblush:", ":fugu:", ":silver_ingot:", ":crab:", ":
     if school != null {
       panel.push(ink(`:{school.names[fishIndex]}:　{school.sizes[fishIndex]} cm　{fishIndex + 1}/{school.names.len}`))
       let nav = []
-      if fishIndex > 0 { nav.push(btn("前の魚影", @(){ pickFish(fishIndex - 1); pond() }, false)) }
-      if fishIndex + 1 < school.names.len { nav.push(btn("次の魚影", @(){ pickFish(fishIndex + 1); pond() }, false)) }
+      if fishIndex > 0 { nav.push(btn("前の魚影", @(){ if !busy { pickFish(fishIndex - 1); pond() } }, false)) }
+      if fishIndex + 1 < school.names.len { nav.push(btn("次の魚影", @(){ if !busy { pickFish(fishIndex + 1); pond() } }, false)) }
       panel.push(buttons(nav))
     }
     if lastTags != "" { panel.push(Ui:C:text({text: lastTags})) }
     if lastBoast != "" { panel.push(boast(lastBoast)) }
   }
   panel.push(buttons([btn("コレクション", openAlbum, false), btn("タイトルへ", title, false)]))
-  frame(panel)
+  pondView.update({children: panel})
+  Ui:render([pondView])
 }
 @fish(method) {
   if busy { return null }
   busy = true
-  checkIn()
-  let ocean = method == 1 && seaRod()
-  let z = if ocean { 5 } else { zone() }
+  checkIn(false)
+  let z = if seaRod() { 5 } else { zone() }
   for let i, 3 {
-    frame([scene(z, method, i + 1)])
+    scene(z, method, i + 1)
     Core:sleep([240, 320, 180][i])
   }
   let haul = roll(method, Math:rnd)

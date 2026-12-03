@@ -23,6 +23,11 @@ async function open(store = {}, raw = null, catalog = [], fetched = null, save =
   const confirmations = [];
   let answer = false;
   let current;
+  let root;
+  const refresh = () => {
+    current = props(root);
+    if (save) history.push(current.map(v => v.value.get('text')?.value ?? '').join('\n'));
+  };
   const host = {
     THIS_URL: values.STR(playUrl),
     CUSTOM_EMOJIS: utils.jsToVal(catalog),
@@ -47,13 +52,22 @@ async function open(store = {}, raw = null, catalog = [], fetched = null, save =
       return feed === null ? values.ERROR('request_failed') : utils.jsToVal({content: [{}, {type:'text', text:feed}]});
     }),
     'Ui:render': values.FN_NATIVE(([tree]) => {
-      current = props(tree);
-      if (save) history.push(current.map(v => v.value.get('text')?.value ?? '').join('\n'));
+      root = tree;
+      refresh();
       return values.NULL;
     }),
   };
   for (const name of ['text', 'mfm', 'container', 'buttons', 'button', 'select', 'textarea', 'postFormButton']) {
-    host['Ui:C:' + name] = values.FN_NATIVE(([def]) => def);
+    host['Ui:C:' + name] = values.FN_NATIVE(([def]) => {
+      if (name === 'mfm' || name === 'container') {
+        def.value.set('update',values.FN_NATIVE(([changes]) => {
+          for (const [key,value] of changes.value) def.value.set(key,value);
+          if (current?.includes(def)) refresh();
+          return values.NULL;
+        }));
+      }
+      return def;
+    });
   }
   const vm = new Interpreter(host, {irqRate: 0});
   await vm.exec(program);
@@ -65,6 +79,7 @@ async function open(store = {}, raw = null, catalog = [], fetched = null, save =
   };
   return {
     history, dialogs, confirmations, store, button, invoke,
+    titleHeading: () => current.find(w => w.value.get('text')?.value.includes('釣りにゃぷ日誌')).value,
     confirm: value => { answer = value; },
     code: () => current.find(w => w.value.get('label')?.value === 'コピーして保管するコード').value.get('default').value,
     paste: text => vm.execFnSimple(current.find(w => w.value.has('onInput')).value.get('onInput'), [values.STR(text)]),
@@ -111,6 +126,52 @@ const testCatalog = [{name: cheeks, aliases: JSON.stringify(words)}, {name: 'rai
 const caught = (name, size, section = 0) => ({name, section, icon: ':' + name + ':', size, pay: 4});
 const knownTackle = (worn, coins = 0) => ({coins, turns: 3, owned: [...worn], worn: [...worn], book: {}});
 const dayMs = 86_400_000;
+
+test('the journal title grows ornaments with training, including stowed or broken tackle', async () => {
+  const fresh=await open();
+  const title='釣りにゃぷ日誌';
+  assert.equal(fresh.titleHeading().get('size').value,1.25);
+  assert.equal(fresh.titleHeading().get('text').value,title);
+  const star='$[fg.color=C99540 ✦]';
+  for (const [slot,level,left,right,accent] of [
+    [0,2,':sakura:',':sakura:',''], [1,25,':sakura:',':blobcat_swim:',''],
+    [2,50,':sakura:',':blobcat_swim:',star], [3,75,':meteor_falling:',':blobcat_swim:',star],
+    [1,100,':meteor_falling:',':blobcat_king:',star],
+  ]) {
+    const saved=fresh.log();
+    saved.owned[slot]=1;
+    saved.levels[slot][1]=level-1;
+    saved.coins=100_000;
+    const g=await open({[key]:saved});
+    const previous=g.titleHeading().get('text').value;
+    await g.call('train',slot,1,level-1,1);
+    await g.click('釣り場へ');
+    await g.click('タイトルへ');
+    const expected=accent+left+' '+title+' '+right+accent;
+    assert.notEqual(previous,expected);
+    assert.equal(g.titleHeading().get('text').value,expected);
+    assert.equal((await open(g.store)).titleHeading().get('text').value,expected);
+  }
+});
+
+test('casts, drops and landings keep the same background, angler anchor and pond header', async () => {
+  const g=await open({[oldKey]:knownTackle([1,5,1,1,1])},sample,testCatalog);
+  await g.click('釣りをする');
+  const background=await g.call('backdrop',5);
+  for (const button of ['投げる','落とす']) {
+    const header=g.history.at(-1).split(background)[0];
+    const start=g.history.length;
+    await g.click(button);
+    const frames=g.history.slice(start);
+    assert.ok(frames.some(s=>s.includes(button==='投げる'?'rotate.deg=-25':'position.y=-0.4')));
+    const fromCastToLanding=frames.slice(0,frames.findIndex(s=>s.includes('tada.speed=0.7s'))+1);
+    assert.ok(fromCastToLanding.length>=5);
+    for (const s of fromCastToLanding) {
+      assert.ok(s.startsWith(header+background+'\n$[position.x=-4.5,y=-6.2 $[x2 '));
+      assert.ok(s.includes('\n$[position.x=2,y=-6 '));
+    }
+  }
+});
 
 test('first cast, named bait, mirrored tags and deliberate sharing from either screen', async () => {
   const g = await open({}, sample, testCatalog);
@@ -481,6 +542,7 @@ test('seventh stamp repairs every acquired tackle tier and awards the best bait 
 
 test('landing scenes feature the actual catch, shoal or mishap', async () => {
   const g = await open({},sample,testCatalog);
+  await g.click('釣りをする');
   await g.call('reelIn',1,caught(cheeks,23));
   assert.match(g.history.at(-1),/meow_googlycheeks:.*\n.*釣れたにゃ〜！/s);
   await g.call('reelIn',5,{section:4,names:[cheeks,'rain_boots'],sizes:[23,26],fresh:true,tideWeek:1,pay:56});
