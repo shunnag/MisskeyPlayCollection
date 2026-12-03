@@ -14,6 +14,7 @@ const sample = ['NYAPOND/1', '2026-12-03', 'blobcat', 'fugu', 'blobpudding', 'ta
   'sakura', 'silver_ingot', 'blobcat_swim', 'ai_wave'].join('\n');
 function props(tree) {
   if (tree.type === 'arr') return tree.value.flatMap(props);
+  if (tree.value.get('hidden')?.value) return [];
   const children = tree.value.get('children') ?? tree.value.get('buttons');
   return children ? [tree, ...props(children)] : [tree];
 }
@@ -59,10 +60,10 @@ async function open(store = {}, raw = null, catalog = [], fetched = null, save =
   };
   for (const name of ['text', 'mfm', 'container', 'folder', 'buttons', 'button', 'select', 'textarea', 'postFormButton']) {
     host['Ui:C:' + name] = values.FN_NATIVE(([def]) => {
-      if (['mfm','container','folder'].includes(name)) {
+      if (['mfm','container','folder','buttons','select'].includes(name)) {
         def.value.set('update',values.FN_NATIVE(([changes]) => {
           for (const [key,value] of changes.value) def.value.set(key,value);
-          if (current?.includes(def)) refresh();
+          if (root) refresh();
           return values.NULL;
         }));
       }
@@ -236,22 +237,28 @@ test('the journal title grows ornaments with training, including stowed or broke
   }
 });
 
-test('casts, drops and landings keep the same background, angler anchor and pond header', async () => {
+test('casting and dropping keep the controls above the catch through every animation frame', async () => {
   const g=await open({[oldKey]:knownTackle([1,5,1,1,1])},sample,testCatalog);
   await g.click('釣りをする');
   const background=await g.call('backdrop',5);
+  const folder=g.folder();
+  const picker=g.baitPicker();
   for (const button of ['投げる','落とす']) {
-    const header=g.history.at(-1).split(background)[0];
     const start=g.history.length;
     await g.click(button);
     const frames=g.history.slice(start);
     assert.ok(frames.some(s=>s.includes(button==='投げる'?'rotate.deg=-25':'position.y=-0.4')));
-    const fromCastToLanding=frames.slice(0,frames.findIndex(s=>s.includes('tada.speed=0.7s'))+1);
-    assert.ok(fromCastToLanding.length>=5);
-    for (const s of fromCastToLanding) {
-      assert.ok(s.startsWith(header+background+'\n$[position.x=-4.5,y=-6.2 $[x2 '));
-      assert.ok(s.includes('\n$[position.x=2,y=-6 '));
+    assert.ok(frames.some(s=>s.includes('bounce.speed=0.7s') && s.includes('scale.x=1.8,y=1.8')));
+    for (const s of frames) {
+      assert.ok(s.includes(background+'\n$[position.x=-4.5,y=-6.2 $[x2 '));
+      const water=s.split('\n$[position.x=2,y=-6 ')[1].split('</center>')[0];
+      assert.ok(water.endsWith(':rainbowshark:]') && !water.includes('$[x2 '));
+      assert.ok(!s.includes('$[tada'));
+      assert.match(s,/投げる\n落とす\n強化/);
+      if (s.includes('自慢する')) assert.ok(s.indexOf('タイトルへ')<s.indexOf('自慢する'));
     }
+    assert.equal(g.folder(),folder);
+    assert.equal(g.baitPicker(),picker);
   }
 });
 
@@ -629,11 +636,11 @@ test('landing scenes feature the actual catch, shoal or mishap', async () => {
   const g = await open({},sample,testCatalog);
   await g.click('釣りをする');
   await g.call('reelIn',1,caught(cheeks,23));
-  assert.match(g.history.at(-1),/meow_googlycheeks:.*\n.*釣れたにゃ〜！/s);
+  assert.match(g.history.at(-1),/釣れたにゃ〜！.*:meow_googlycheeks:.*23 cm/s);
   await g.call('reelIn',5,{section:4,names:[cheeks,'rain_boots'],sizes:[23,26],fresh:true,tideWeek:1,pay:56});
-  assert.match(g.history.at(-1),/meow_googlycheeks: :rain_boots:.*大漁だにゃ〜！/s);
+  assert.match(g.history.at(-1),/meow_googlycheeks:\s+:rain_boots:.*大漁だにゃ〜！/s);
   await g.call('reelIn',1,await g.roll(1,[1,0]));
-  assert.match(g.history.at(-1),/:blobcat_shocking:.*:murakamisan_shock:.*あれれっ！？/s);
+  assert.match(g.history.at(-1),/あれれっ！？.*:blobcat_shocking:.*:murakamisan_shock:/s);
   assert.equal(g.log().turns,3);
 });
 

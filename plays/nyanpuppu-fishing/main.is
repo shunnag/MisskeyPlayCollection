@@ -500,24 +500,37 @@ let shelfProps = [":blobcatboopblush:", ":fugu:", ":silver_ingot:", ":crab:", ":
   let front = `$[position.y={height} {actors}]`
   return Ui:C:mfm({size: 0.85, text: `<center>{backdrop(index)}{Str:lf}{front}</center>`})
 }
-let pondView = Ui:C:container({align: "center", children: []})
+let pondHeading = ink("")
 let pondPicture = Ui:C:mfm({text: "", size: 0.85})
 let pondActions = Ui:C:container({align: "center", children: []})
+let castButtons = buttons([])
+let pondBait = Ui:C:container({align: "center", children: []})
+let buyBait = buttons([btn("🍮 餌を買う", @(){ if !busy { setRack(baitSlot, log.owned[baitSlot]) } }, false)])
+var baitSelect = null
+var pickerTier = -1
 let tackleFolder = Ui:C:folder({title: "🎣 今の装備", opened: false, children: []})
+let pondCatch = Ui:C:container({align: "center", children: []})
+let pondView = Ui:C:container({align: "center", children: [
+  pondHeading, pondPicture, pondActions, pondBait, tackleFolder,
+  buttons([btn("コレクション", @(){ openAlbum() }, false), btn("タイトルへ", @(){ title() }, false)]), pondCatch
+]})
+@pondCaption(label) {
+  pondHeading.update({text: `<center>**{label}**　{wallet()}</center>`})
+}
 @drawPond(z, cat, water) {
-  // 釣り人と水面は別々に中央から配置する。釣果の幅で立ち位置が変わらない。
+  // 常連の魚影は全コマで同じ行に残し、水しぶきだけの瞬間にも行の高さを保つ。
   let angler = `$[position.x=-4.5,y=-6.2 $[x2 {cat}]]`
-  let surface = `$[position.x=2,y=-6 {water}]`
+  let surface = `$[position.x=2,y=-6 {water} {waterside[z]}]`
   pondPicture.update({text: `<center>{backdrop(z)}{Str:lf}{angler}{Str:lf}{surface}</center>`})
 }
 @scene(z, method, phase) {
   let cat = if phase == 3 { "$[jump.speed=0.55s :blobcat_fishing:]" } else { ":blobcat_fishing:" }
   let near = if phase == 0 { flowers[z] } else { "$[bounce.speed=0.65s 🔴]" }
-  let visitor = if phase == 3 { "$[jelly 💦]" } else { waterside[z] }
-  let water = if method == 1 && phase == 1 { `$[position.y=-1 $[rotate.deg=-25 ⌒　🔴]]　{visitor}` }
-    elif method == 1 && phase == 2 { `　　{visitor}　$[bounce.speed=0.6s 🔴]` }
-    elif phase == 1 { `$[position.y=-0.4 ┊]　　　{visitor}` }
-    else { `{near}　　　{visitor}` }
+  let water = if phase == 3 { `{near}　$[jelly 💦]` }
+    elif method == 1 && phase == 1 { "$[position.y=-1 $[rotate.deg=-25 ⌒　🔴]]" }
+    elif method == 1 && phase == 2 { "$[bounce.speed=0.6s 🔴]" }
+    elif phase == 1 { "$[position.y=-0.4 ┊]" }
+    else { near }
   drawPond(z, cat, water)
 }
 @reelIn(z, haul) {
@@ -529,12 +542,11 @@ let tackleFolder = Ui:C:folder({title: "🎣 今の装備", opened: false, child
   Core:sleep(200)
   let cat = if surprise { ":blobcat_shocking:" } else { ":blobcat_kirakira:" }
   let spark = if surprise { "⁉" } else { "✦" }
-  let prize = `$[position.y=-1.4 $[tada.speed=0.65s $[x2 {faces.join(" ")}]]]`
+  // tada は文字サイズも変える。魚影と見出しには行の高さを変えないアニメーションを使う。
+  let prize = `$[position.y=-1.4 $[jelly.speed=0.65s $[scale.x=1.8,y=1.8 {faces.join(" ")}]]]`
   drawPond(z, `$[jump.speed=0.55s {cat}]`, `{spark}{prize}{spark}`)
-  let landing = [ink(`$[tada.speed=0.7s **{catchCall(haul)}**]`)]
-  if replacements.len > 0 { landing.push(ink(`<small>:blobcat_shocking:　{replacements.map(lossMessage).join(Str:lf)}</small>`)) }
-  if notice != "" { landing.push(ink(`<small>{notice}</small>`)) }
-  pondActions.update({children: landing})
+  pondCaption(`$[bounce.speed=0.7s {catchCall(haul)}]`)
+  showCatch()
   Core:sleep(970)
 }
 @seaRod() { log.worn[1] >= 5 }
@@ -582,11 +594,17 @@ let tackleFolder = Ui:C:folder({title: "🎣 今の装備", opened: false, child
 @baitPicker() {
   let tiers = usableTiers(baitSlot)
   if tiers.len == 1 {
-    return buttons([btn("🍮 餌を買う", @(){ if !busy { setRack(baitSlot, log.owned[baitSlot]) } }, false)])
+    return buyBait
   }
-  return Ui:C:select({label: "🍮 餌を替える", default: `{log.worn[baitSlot]}`, items: tiers.map(@(tier){
+  let items = tiers.map(@(tier){
     {text: itemLabel(baitSlot, tier), value: `{tier}`}
-  }), onChange: @(value){
+  })
+  if baitSelect != null && pickerTier == log.worn[baitSlot] {
+    baitSelect.update({items: items})
+    return baitSelect
+  }
+  pickerTier = log.worn[baitSlot]
+  baitSelect = Ui:C:select({label: "🍮 餌を替える", default: `{pickerTier}`, items: items, onChange: @(value){
     if Core:type(value) != "str" { return null }
     let tier = value.to_num()
     if !busy && replacements.len == 0 && tier != log.worn[baitSlot] && canEquip(baitSlot, tier) {
@@ -594,6 +612,7 @@ let tackleFolder = Ui:C:folder({title: "🎣 今の装備", opened: false, child
       pond()
     }
   }})
+  return baitSelect
 }
 @replacementActions(item) {
   let slot = item.slot
@@ -611,11 +630,12 @@ let tackleFolder = Ui:C:folder({title: "🎣 今の装備", opened: false, child
   }, true))
   return [ink(`:blobcatthinking:　**{lossMessage(item)}**{Str:lf}次の{gear[slot].name}はどうする？`), buttons(options)]
 }
-@pond() {
+@pond(refreshCatch = true) {
   if busy { return null }
   checkIn()
   let z = zone()
   let place = if seaRod() { `{zones[z]}　✧ 星海` } else { zones[z] }
+  pondCaption(place)
   let available = gear.some(@(g, i){
     if log.owned[i] < g.costs.len && nextItemReady(i) && g.costs[log.owned[i]] <= log.coins { return true }
     if i == baitSlot { return false }
@@ -624,16 +644,18 @@ let tackleFolder = Ui:C:folder({title: "🎣 今の装備", opened: false, child
   })
   scene(if seaRod() { 5 } else { z }, 0, 0)
   let actions = if replacements.len > 0 { replacementActions(replacements[0]) } else {
-    [buttons([btn("投げる", @(){ fish(1) }, false), btn("落とす", @(){ fish(0) }, true), btn(if available { "強化 ✦" } else { "強化" }, openShop, false)])]
+    castButtons.update({buttons: [btn("投げる", @(){ fish(1) }, false), btn("落とす", @(){ fish(0) }, true), btn(if available { "強化 ✦" } else { "強化" }, openShop, false)]})
+    [castButtons]
   }
   pondActions.update({children: actions})
+  pondBait.update({hidden: replacements.len > 0, children: if replacements.len > 0 { [] } else { [baitPicker()] }})
   let loadout = gear.map(@(g, slot){ `{g.icon} {g.name}　**{itemLabel(slot, log.worn[slot])}**` })
   tackleFolder.update({children: [ink(loadout.join(Str:lf))]})
-  let panel = [
-    ink(`**{place}**　{wallet()}`)
-    pondPicture
-    pondActions
-  ]
+  if refreshCatch { showCatch() }
+  Ui:render([pondView])
+}
+@showCatch() {
+  let panel = []
   if result != "" {
     panel.push(ink(result))
     if notice != "" { panel.push(ink(`<small>{notice}</small>`)) }
@@ -647,11 +669,7 @@ let tackleFolder = Ui:C:folder({title: "🎣 今の装備", opened: false, child
     if lastTags != "" { panel.push(Ui:C:text({text: lastTags})) }
     if lastBoast != "" { panel.push(boast(lastBoast)) }
   }
-  if replacements.len == 0 { panel.push(baitPicker()) }
-  panel.push(tackleFolder)
-  panel.push(buttons([btn("コレクション", openAlbum, false), btn("タイトルへ", title, false)]))
-  pondView.update({children: panel})
-  Ui:render([pondView])
+  pondCatch.update({hidden: panel.len == 0, children: panel})
 }
 @fish(method) {
   if busy || replacements.len > 0 { return null }
@@ -665,7 +683,7 @@ let tackleFolder = Ui:C:folder({title: "🎣 今の装備", opened: false, child
   let haul = roll(method, Math:rnd)
   if haul.section == -1 { land(haul) } else { reelIn(z, haul) }
   busy = false
-  pond()
+  pond(haul.section == -1)
 }
 @openShop() { setRack(rack) }
 @setRack(slot, tier = null) {
