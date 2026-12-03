@@ -408,6 +408,120 @@ test('old logs and NYAF1 backups recover confirmed places without guessing from 
   assert.doesNotMatch(g.history.at(-1),/ひげの浅瀬|ラムネの淵/);
 });
 
+test('each fishing spot reveals its four distinct postcards in order, even with max-level gear', async () => {
+  const worn = [[0,0,0,0,0],[0,1,0,0,0],[1,1,1,1,1],[2,2,2,2,2],[3,3,3,3,3],[0,5,0,0,0]];
+  const start = await open({[oldKey]:knownTackle([4,6,4,4,4])});
+  let saved = start.log();
+  saved.visitedPlaces = [];
+  for (let tier=1; tier<saved.stock[4].length; tier++) saved.stock[4][tier] = 20;
+  saved.levels.forEach(row => row.fill(100));
+  const pictures = new Set();
+  for (const [spot, loadout] of worn.entries()) {
+    saved.worn = loadout;
+    const g = await open({[key]:saved}, null, testCatalog);
+    const cards = g.state('postcards')[spot];
+    await g.click('釣りをする');
+    for (const [stage, card] of cards.entries()) {
+      const art = await g.call('backdrop',spot,stage);
+      assert.ok(!pictures.has(art));
+      pictures.add(art);
+      assert.ok(g.history.at(-1).includes(art) && g.history.at(-1).includes(card[0]));
+      await g.click('コレクション');
+      await g.click('釣り場');
+      assert.ok(g.draft().includes(card[0]) && g.draft().includes(card[1]));
+      assert.ok(g.draft().includes('絵はがき '+(spot*4+stage+1)+' / 24枚'));
+      if (stage > 0) {
+        await g.click(cards[0][0]);
+        assert.ok(g.history.at(-1).includes(await g.call('backdrop',spot,0)));
+        assert.ok(g.draft().includes(cards[0][0]));
+      }
+      if (stage < 3) assert.ok(!g.history.at(-1).includes(cards[stage+1][0]));
+      await g.click('釣り場へ');
+      assert.equal(g.field('placeViews')[spot].stage,stage);
+      if (stage === 3) break;
+      const count = [1,3,5][stage];
+      for (let i=0; i<count; i++) {
+        const haul = spot === 0 ? {section:2,name:'rain_boots',size:0,pay:1,icon:':rain_boots:'} :
+          spot === 5 ? {section:4,names:['fish_'+i],sizes:[24],tideWeek:0,pay:54} : caught('fish_'+i,24,i%2);
+        await g.call('land',haul);
+        if (spot !== 0 && i === 0 && stage > 0) {
+          await g.call('land',haul);
+          assert.deepEqual(g.field('placeViews')[spot].finds,['fish_0']);
+        }
+        if (i < count-1) {
+          await g.call('pond');
+          assert.equal(g.field('placeViews')[spot].stage,stage);
+        }
+      }
+      await g.call('pond');
+      assert.deepEqual(g.field('placeViews')[spot],{stage:stage+1,level:0,finds:[]});
+    }
+    saved = g.log();
+  }
+  assert.equal(pictures.size,24);
+});
+
+test('the level and catch gates both apply locally, including a last-bait cast and a large shoal', async () => {
+  const start = await open({[oldKey]:knownTackle([0,5,0,0,1])});
+  const saved = start.log();
+  saved.worn[1] = 0;
+  saved.stock[4][1] = 2;
+  saved.levels[0][0] = 16; // 19/4, just below the first threshold
+  const g = await open({[key]:saved});
+  await g.click('釣りをする');
+  await g.call('land',caught('clover',15));
+  await g.call('pond');
+  assert.deepEqual(g.field('placeViews')[1],{stage:0,level:4,finds:['clover']});
+  const progress = g.log();
+  progress.levels[0][0]++;
+  const trained = await open({[key]:progress});
+  await trained.click('釣りをする');
+  assert.equal(trained.field('placeViews')[1].stage,0);
+  await trained.call('land',caught('clover',18));
+  await trained.call('pond');
+  assert.equal(trained.field('worn')[4],0);
+  assert.deepEqual(trained.field('placeViews')[1],{stage:0,level:5,finds:['clover']});
+  assert.deepEqual(trained.field('placeViews')[0],{stage:0,level:0,finds:[]});
+  const code = await trained.call('packLog',trained.log());
+  const returned = await open({[key]:await trained.call('unpackLog',code)});
+  await returned.click('釣りをする');
+  await returned.click('強化');
+  await returned.click('釣り竿');
+  await returned.click('柳ののべ竿');
+  await returned.click('釣り場へ');
+  assert.deepEqual(returned.field('placeViews')[1],{stage:1,level:0,finds:[]});
+  const seaSave = returned.log();
+  seaSave.worn[1] = 5;
+  seaSave.levels.forEach(row=>row.fill(100));
+  const sea = await open({[key]:seaSave});
+  await sea.click('釣りをする');
+  await sea.call('land',{section:-1});
+  assert.deepEqual(sea.field('placeViews')[5],{stage:0,level:0,finds:[]});
+  const names = Array.from({length:32},(_,i)=>'catch_'+i);
+  await sea.call('land',{section:4,names,sizes:names.map(()=>34),tideWeek:1,pay:60});
+  await sea.call('pond');
+  await sea.call('pond');
+  assert.deepEqual(sea.field('placeViews')[5],{stage:1,level:0,finds:[]});
+});
+
+test('NYAF2 imports each visited base postcard without granting later scenery from old gear or catches', async () => {
+  const g = await open();
+  const old = 'NYAF2.ad2e009e.]]5,2,0[,}]0,21|stoob_niar@,}{,1-,0,09702,]]1,1,1,1,001[,]1,1,1,1,001[,]1,1,1,1,1,1,001[,]1,1,1,1,001[[,]*,*,*,]0,0,0,0,0,0,0[,][[,*,*,21,0[';
+  const decoded = await g.call('unpackLog',old);
+  assert.deepEqual(decoded.visitedPlaces,[0,2,5]);
+  const local = {...decoded};
+  delete local.placeViews;
+  const migrated = await open({[key]:local});
+  assert.deepEqual(migrated.log(), decoded);
+  await migrated.click('釣りをする');
+  assert.equal(migrated.field('placeViews')[0].stage,0);
+  await migrated.click('落とす');
+  assert.deepEqual(migrated.field('placeViews')[0],{stage:1,level:0,finds:[]});
+  await migrated.click('コレクション');
+  await migrated.click('釣り場');
+  assert.match(migrated.draft(),/絵はがき 4 \/ 24枚/);
+});
+
 test('one album sticker is marked and its preview follows selection, pages and tabs', async () => {
   const entries=Array.from({length:13},(_,i)=>({name:'album_'+i,aliases:['札'+i]}));
   const g=await open({},sample,entries);
@@ -1077,7 +1191,7 @@ test('backup controls transfer the complete log across browsers only after confi
   await original.click('バックアップ・復元');
   await original.click('コードを書き出す');
   const code = original.code();
-  assert.match(code, /^NYAF2\./);
+  assert.match(code, /^NYAF3\./);
   assert.ok(!code.includes('rain_boots') && !code.includes('54321'));
   assert.ok(code.length < JSON.stringify(saved).length);
   assert.deepEqual(original.store[key], saved);
@@ -1118,6 +1232,9 @@ test('backup rejects malformed checksummed records and accepts empty and overdue
   assert.deepEqual(await g.call('unpackLog',g.code()),g.log());
   for (const change of [
     s=>s.visitedPlaces=[1,1], s=>s.visitedPlaces=[6], s=>s.visitedPlaces=[0.5], s=>s.visitedPlaces=null,
+    s=>s.placeViews.pop(), s=>s.placeViews[0].stage=4, s=>s.placeViews[0].level=101,
+    s=>s.placeViews[2].stage=1, s=>{s.visitedPlaces=[0]; s.placeViews[0]={stage:0,level:5,finds:['missing']};},
+    s=>{s.visitedPlaces=[2]; s.book['e/fugu']=[2,7]; s.placeViews[2]={stage:1,level:50,finds:['fugu','fugu']};},
     s=>s.worn[1]=7, s=>s.stock.pop(), s=>s.stock[4][1]=-2,
     s=>s.levels[0][2]=101, s=>s.events.E99=1, s=>s.coins=0.5,
     s=>s.book['e/bad/name']=[1,2], s=>s.book['e/bad name']=[1,0],

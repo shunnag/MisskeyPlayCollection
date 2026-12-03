@@ -6,6 +6,47 @@ let owner = "shunnag_sub"
 let pageName = "nyanpuppu-fishing-tide"
 let zones = ["長靴の桟橋", "ひげの浅瀬", "プリンの入り江", "ラムネの淵", "星あかりの沖", "星海"]
 let seaPlace = 5
+// 各水辺の最初の一枚は従来の桟橋。二枚目からは空・陽・水面・波の色も変わる。
+let postcards = [
+  [
+    ["桜の朝", ":fugu:"]
+    ["花びらの波紋", ":sakura:", "F8E0E9","FFEDB8","89CBC9","F9D7E4"]
+    ["桟橋の茶屋どき", ":blobcat_otyanome:", "FFD2AB","FFE4A1","C3ABA2","FFDBB6"]
+    ["月夜の花筏", ":fugu:", "47446D","FFF0BC","706F98","DABAD7"]
+  ]
+  [
+    ["ひげの朝洗い", ":blobcat_swim:"]
+    ["四つ葉の岸辺", ":clover:", "DBF1BD","FFF0B0","83C5A5","D8F2C6"]
+    ["ほっぺ色の夕凪", ":blobcatboopblush:", "FFC7C4","FFE6AB","CCA6AB","FFD9CD"]
+    ["こねこの星浴み", ":blobcat_kirakira:", "464968","FFF6C5","627E8C","C5E6DD"]
+  ]
+  [
+    ["カスタードの朝", ":blobpudding_happy:"]
+    ["たい焼きの昼市", ":taiyaki:", "FFDF9E","FFF4BA","E7B17F","FFE8AB"]
+    ["カラメルの夕焼け", ":nyannpuppudding:", "F8AB87","FFE08D","C88C75","FFD49C"]
+    ["月あかりの菓子屋", ":blobcat_cooking:", "5C4967","FFE6A9","92798B","E9C5B0"]
+  ]
+  [
+    ["ラムネびより", ":clione:"]
+    ["朝顔のしずく", ":asagao_cyan:", "C7F2EA","FFFAC8","7ACDD2","D8F7EE"]
+    ["夕立のあと", ":teruterubouzu:", "C9B6D8","FFE2BD","9CB4C9","E1D9EE"]
+    ["銀のクリオネ", ":clione:", "364A70","EDF7FF","618DAE","CDE8F6"]
+  ]
+  [
+    ["宵待ちの沖", ":meowflower:"]
+    ["瑠璃色の花波", ":ohana_nemophila:", "8997C9","FFF2C0","839FCC","D2E0FF"]
+    ["藍ちゃんの夕便", ":ai_wave:", "AA86AC","FFDFB1","8B80A9","E0BFD5"]
+    ["流星の通り道", ":meteor_falling:", "302E55","FFE9AD","555B8A","B9BBE9"]
+  ]
+  [
+    ["星渡りの夜", ":rainbowshark:"]
+    ["真珠色の星雲", ":blobcat_kirakira:", "797CAB","FFF3CA","858FBC","E2DBED"]
+    ["虹ざめの航路", ":rainbowshark:", "946DA4","FFD9B2","85679F","EDBCD5"]
+    ["王さまの天の川", ":blobcat_king:", "201F47","FFDF85","4E5489","CAC5F4"]
+  ]
+]
+let viewLevels = [5, 22, 50]
+let viewGoals = [1, 3, 5]
 let thresholds = [0, 1, 5, 10, 15]
 let prizes = [1, 4, 11, 24, 52]
 let firstPrizes = [0, 5, 12, 22, 36]
@@ -53,6 +94,7 @@ var leaf = 0
 var rack = 4
 var viewing = 0
 var selected = 0
+var postcardIndex = 0
 var shelf = []
 
 @japanDay() { Math:floor((Date:now() + 32400000) / 86400000) }
@@ -96,6 +138,9 @@ for let i, levelCap - 1 {
 }
 let migratePlaces = !Obj:has(log, "visitedPlaces")
 if migratePlaces { log.visitedPlaces = legacyPlaces(log) }
+@emptyViews() { zones.map(@(_){ {stage: 0, level: 0, finds: []} }) }
+let migrateViews = !Obj:has(log, "placeViews")
+if migrateViews { log.placeViews = emptyViews() }
 if Core:type(log.levels) != "arr" {
   log.levels = gear.slice(0, baitSlot).map(@(g){ g.items.map(@(item){ 1 }) })
   save()
@@ -109,7 +154,7 @@ if Core:type(log.levels) != "arr" {
   }
   log.levels = log.levels.slice(0, baitSlot)
   save()
-} elif migratePlaces { save() }
+} elif migratePlaces || migrateViews { save() }
 @week(day) { Math:floor((day + 3) / 7) }
 let seasonalGifts = [":blobcat_snowman:", ":meowblush:", ":ohana_tulip:", ":sakura:", ":clover:", ":rain_boots:", ":asagao_cyan:", ":blobcat_swim:", ":asagao_violet:", ":blobcappa_pumpkin:", ":maple_cookie:", ":ablobcatsnowjoy:"]
 @repairTackle() {
@@ -155,6 +200,38 @@ let seasonalGifts = [":blobcat_snowman:", ":meowblush:", ":ohana_tulip:", ":saku
 @zone() {
   let power = log.worn.reduce(@(sum, n){sum + n}, 0)
   return thresholds.filter(@(n){n <= power}).len - 1
+}
+@keepViewCatch(spot, haul) {
+  let view = log.placeViews[spot]
+  if view.stage == viewGoals.len || !log.visitedPlaces.incl(spot) { return null }
+  let total = log.levels.reduce(@(sum, row, slot){ sum + row[log.worn[slot]] }, 0)
+  view.level = Math:max(view.level, Math:floor(total / baitSlot))
+  let goal = viewGoals[view.stage]
+  if view.finds.len >= goal { return null }
+  if spot == 0 {
+    if haul.section == 2 { view.finds.push("rain_boots") }
+  } elif haul.section == 4 || haul.section == 0 || haul.section == 1 {
+    let names = if haul.section == 4 { haul.names } else { [haul.name] }
+    each let name, names {
+      if !view.finds.incl(name) { view.finds.push(name) }
+      if view.finds.len == goal { break }
+    }
+  }
+}
+@arrive(spot) {
+  if !log.visitedPlaces.incl(spot) {
+    log.visitedPlaces.push(spot)
+    save()
+    return false
+  }
+  let view = log.placeViews[spot]
+  let stage = view.stage
+  if stage < viewGoals.len && view.finds.len >= viewGoals[stage] && view.level >= viewLevels[stage] {
+    log.placeViews[spot] = {stage: stage + 1, level: 0, finds: []}
+    save()
+    return true
+  }
+  return false
 }
 @points(n) { `{Math:floor(n / 10)}.{n % 10}` }
 // 万分率。腕・竿・糸・針の各1レベルで0.10ポイント上がる。
@@ -408,6 +485,7 @@ let wearSigns = [
   let bonus = discoveries * (if haul.section == 4 { 25 } else { firstPrizes[zone()] })
   if bonus > 0 { result = `{result}{Str:lf}✧ 初発見 +{points(bonus)} NP` }
   log.coins += haul.pay + bonus
+  keepViewCatch(currentPlace(zone()), haul)
   useTackle()
   log.turns += 1
   save()
@@ -450,6 +528,13 @@ let lakeColors = [
   ["35385C","FFF2AC","73709C","575983","484C75","A589B8","846B99","605478","656F9C","B9A2A6","ACB1D7"]
   ["252C54","FFDF91","8981BE","4B528A","495078","AA93CD","917DAF","69597F","536C9F","B5A1B9","A0C2E0"]
 ]
+// 昼は雲が流れ、夕方は陽が低くなり、夜は三日月と星が見える。
+let skies = [
+  []
+  ["000000000000000000000000000000","005500000000000000000011000000","055660000222000000000111100000","556656502222200000000111100000","565566650000000000000011000000","655655665000002200000000000000","556665650000022222000000000000"]
+  ["000000000000000000000000000000","005500000000000002222200000000","055660000002220000000000000000","556656500000000000000000000000","565566650000000001100000000000","655655665000000011110000022220","556665650000000011110000000000"]
+  ["000000000000100000000000000000","005500000000000000000010000000","055660000000000000000110000100","556656500100000010000110000000","565566650000000000000011100000","655655665000100000000000000000","556665650000000000100000000010"]
+]
 let shopTiles = [
   "000000000000000000000000000000"
   "000000000111111111111000000000"
@@ -491,15 +576,22 @@ let shopColors = ["E9DCC6","9B6652","FFF1D2","EF9B9D","DB8584","A77D5D","FAEAC9"
   return rows.join(Str:lf)
 }
 let landscapes = {}
-@backdrop(index) {
-  let key = `p{index}`
+@backdrop(index, stage = 0) {
+  let key = `p{index}/{stage}`
   if !Obj:has(landscapes, key) {
-    let art = if index == 6 { paint(shopTiles, shopColors) } else { paint(lake, lakeColors[index]) }
+    let art = if index == 6 { paint(shopTiles, shopColors) } elif stage == 0 { paint(lake, lakeColors[index]) } else {
+      let card = postcards[index][stage]
+      let palette = lakeColors[index].slice(0, lakeColors[index].len)
+      palette[0] = card[2]
+      palette[1] = card[3]
+      palette[8] = card[4]
+      palette[10] = card[5]
+      paint(skies[stage].concat(lake.slice(skies[stage].len, lake.len)), palette)
+    }
     Obj:set(landscapes, key, art)
   }
   return Obj:get(landscapes, key)
 }
-let waterside = [":fugu:", ":blobcat_swim:", ":blobpudding_happy:", ":clione:", ":meowflower:", ":rainbowshark:"]
 let flowers = [":sakura:", ":clover:", ":ohana_tulip:", ":asagao_cyan:", ":ohana_nemophila:", "🌙"]
 let shopCats = [":blobcat_abdominal:", ":blobcat_fishing:", ":blobcat_drawing:", ":blobcat_binoculars:", ":blobcat_cooking:"]
 let shelfProps = [":blobcatboopblush:", ":fugu:", ":silver_ingot:", ":crab:", ":taiyaki:"]
@@ -526,13 +618,13 @@ let pondView = Ui:C:container({align: "center", children: [
 @pondCaption(label) {
   pondHeading.update({text: `<center>**{label}**　{wallet()}</center>`})
 }
-@pondArt(z, cat, water) {
+@pondArt(z, cat, water, stage) {
   // 常連の魚影は全コマで同じ行に残し、水しぶきだけの瞬間にも行の高さを保つ。
   let angler = `$[position.x=-4.5,y=-6.2 $[x2 {cat}]]`
-  let surface = `$[position.x=2,y=-6 {water} {waterside[z]}]`
-  return `<center>{backdrop(z)}{Str:lf}{angler}{Str:lf}{surface}</center>`
+  let surface = `$[position.x=2,y=-6 {water} {postcards[z][stage][1]}]`
+  return `<center>{backdrop(z, stage)}{Str:lf}{angler}{Str:lf}{surface}</center>`
 }
-@drawPond(z, cat, water) { pondPicture.update({text: pondArt(z, cat, water)}) }
+@drawPond(z, cat, water) { pondPicture.update({text: pondArt(z, cat, water, log.placeViews[z].stage)}) }
 @scene(z, method, phase) {
   let cat = if phase == 3 { "$[jump.speed=0.55s :blobcat_fishing:]" } else { ":blobcat_fishing:" }
   let near = if phase == 0 { flowers[z] } else { "$[bounce.speed=0.65s 🔴]" }
@@ -645,8 +737,10 @@ let pondView = Ui:C:container({align: "center", children: [
   checkIn()
   let z = zone()
   let spot = currentPlace(z)
+  let newView = arrive(spot)
   let place = if spot == seaPlace { `{zones[z]}　✧ {zones[spot]}` } else { zones[z] }
-  pondCaption(place)
+  let sparkle = if newView { "✦ " } else { "" }
+  pondCaption(`{place}　<small>{sparkle}{postcards[spot][log.placeViews[spot].stage][0]}</small>`)
   let available = gear.some(@(g, i){
     if log.owned[i] < g.costs.len && nextItemReady(i) && g.costs[log.owned[i]] <= log.coins { return true }
     if i == baitSlot { return false }
@@ -664,10 +758,6 @@ let pondView = Ui:C:container({align: "center", children: [
   tackleFolder.update({children: [ink(loadout.join(Str:lf))]})
   if refreshCatch { showCatch() }
   Ui:render([pondView])
-  if !log.visitedPlaces.incl(spot) {
-    log.visitedPlaces.push(spot)
-    save()
-  }
 }
 @showCatch() {
   let panel = []
@@ -815,7 +905,10 @@ let bookStamps = [":clover:", ":murakamisan_shock:", ":sakura:"]
 let pageSize = 12
 var albumProgress = ""
 @collectionProgress() {
-  if tab == 2 { return `訪れた釣り場　{shelf.len} / {zones.len}か所` }
+  if tab == 2 {
+    let count = shelf.reduce(@(sum, id){ sum + log.placeViews[id].stage + 1 }, 0)
+    return `訪れた釣り場　{shelf.len} / {zones.len}か所　·　絵はがき {count} / {zones.len * (viewGoals.len + 1)}枚`
+  }
   if shelf.len == 0 { return "0種" }
   var found = shelf.len
   var total = legends.len
@@ -843,6 +936,7 @@ var albumProgress = ""
   }
   shelf = if tab == 2 { log.visitedPlaces.slice(0, log.visitedPlaces.len) } else { Obj:keys(if tab == 0 { log.book } else { log.events }) }
   shelf.reverse()
+  if tab == 2 && shelf.len > 0 { postcardIndex = log.placeViews[shelf[0]].stage }
   albumProgress = collectionProgress()
   busy = false
   album()
@@ -870,13 +964,28 @@ var albumProgress = ""
 @placeAlbum(panel) {
   if shelf.len > 0 {
     let spot = shelf[selected]
+    let view = log.placeViews[spot]
+    let card = postcards[spot][postcardIndex]
     panel.push(buttons(shelf.map(@(id, i){
       let label = if i == selected { `{zones[id]}　✓` } else { zones[id] }
-      btn(label, @(){ if !busy && tab == 2 { selected = i; album() } }, i == selected)
+      btn(label, @(){ if !busy && tab == 2 { selected = i; postcardIndex = log.placeViews[id].stage; album() } }, i == selected)
     })))
-    panel.push(Ui:C:mfm({size: 0.85, text: pondArt(spot, ":blobcat_fishing:", flowers[spot])}))
+    panel.push(Ui:C:mfm({size: 0.85, text: pondArt(spot, ":blobcat_fishing:", flowers[spot], postcardIndex)}))
+    if view.stage == 0 {
+      panel.push(ink(`**{card[0]}**`))
+    } else {
+      panel.push(buttons(postcards[spot].slice(0, view.stage + 1).map(@(item, i){
+        let label = if i == postcardIndex { `{item[0]}　✓` } else { item[0] }
+        btn(label, @(){ if !busy && tab == 2 && shelf[selected] == spot { postcardIndex = i; album() } }, i == postcardIndex)
+      })))
+    }
+    if postcardIndex == view.stage && view.stage < viewGoals.len {
+      let catchCount = if spot == 0 { `長靴 {view.finds.len}/{viewGoals[view.stage]}足` } else { `釣果 {view.finds.len}/{viewGoals[view.stage]}種` }
+      let tick = if view.level >= viewLevels[view.stage] { " ✓" } else { "" }
+      panel.push(ink(`<small>次の景色へ　{catchCount}　·　平均Lv.{viewLevels[view.stage]}で釣る{tick}</small>`))
+    }
     panel.push(ink(`<small>{albumProgress}</small>`))
-    panel.push(boast(`釣り場の絵はがき　{flowers[spot]} **{zones[spot]}**　{waterside[spot]}{Str:lf}{albumProgress}`))
+    panel.push(boast(`釣り場の絵はがき　{flowers[spot]} **{zones[spot]}・{card[0]}**　{card[1]}{Str:lf}{albumProgress}`))
   } else {
     panel.push(ink(`$[x2 :blobcat_binoculars:]　🌊{Str:lf}<small>{albumProgress}</small>`))
   }
@@ -935,7 +1044,7 @@ var albumProgress = ""
   }
 }
 
-// NYAF1 の辞書と先頭11項目は固定。NYAF2 は末尾に訪問順の釣り場IDを加える。
+// 先頭11項目と辞書は固定。NYAF2 は訪問順、NYAF3 は景色と釣果を末尾に加える。
 let backupWords = [
   ['],"e/', "!"], ['{"e/', "@"], ['":[1,', "~"], ['":[', "|"],
   ["blobcat", "#"], ["murakamisan", "$"], ["meow", "%"], ["blob", "^"], ["petthe", "&"],
@@ -951,10 +1060,10 @@ let backupWords = [
   return rng(0, 4294967295).to_hex()
 }
 @packLog(state) {
-  var body = Json:stringify([state.coins, state.turns, state.owned, state.worn, state.stock, state.levels, state.day, state.visits, state.shoalWeek, state.events, state.book, state.visitedPlaces])
+  var body = Json:stringify([state.coins, state.turns, state.owned, state.worn, state.stock, state.levels, state.day, state.visits, state.shoalWeek, state.events, state.book, state.visitedPlaces, state.placeViews])
   each let word, backupWords { body = body.replace(word[0], word[1]) }
   body = mirrorCode(body)
-  return `NYAF2.{codeCheck(body)}.{body}`
+  return `NYAF3.{codeCheck(body)}.{body}`
 }
 @whole(n, low, high) {
   return Core:type(n) == "num" && n >= low && n <= high && n == Math:floor(n)
@@ -979,6 +1088,18 @@ let backupWords = [
     if slot < baitSlot && (!rows(s.levels[slot], n) || !s.levels[slot].every(@(v){ whole(v, 1, levelCap) })) { return false }
   }
   if Core:type(s.events) != "obj" || Core:type(s.book) != "obj" { return false }
+  if !rows(s.placeViews, zones.len) { return false }
+  for let spot, zones.len {
+    let view = s.placeViews[spot]
+    if Core:type(view) != "obj" || !whole(view.stage, 0, viewGoals.len) || !whole(view.level, 0, levelCap) || Core:type(view.finds) != "arr" { return false }
+    if !s.visitedPlaces.incl(spot) && (view.stage != 0 || view.level != 0 || view.finds.len != 0) { return false }
+    if view.stage == viewGoals.len {
+      if view.finds.len != 0 || view.level != 0 { return false }
+    } elif view.finds.len > viewGoals[view.stage] || (view.finds.len > 0 && view.level == 0) { return false }
+    if !view.finds.every(@(name, i){
+      Core:type(name) == "str" && Obj:has(s.book, seaKey(name)) && (if spot == 0 { name == "rain_boots" } else { view.finds.index_of(name) == i })
+    }) { return false }
+  }
   let eventKeys = legends.map(@(_, i){ `E{i}` })
   if !Obj:kvs(s.events).every(@(pair){ eventKeys.incl(pair[0]) && whole(pair[1], 1, maxInt) }) { return false }
   let keys = Obj:keys(s.book)
@@ -998,7 +1119,7 @@ let backupWords = [
 @unpackLog(text) {
   if Core:type(text) != "str" || text.charcode_at(8388608) != null { return null }
   let parts = text.trim().replace(Str:lf, "").replace(Str:from_codepoint(13), "").split(".")
-  if parts.len != 3 || !["NYAF1", "NYAF2"].incl(parts[0]) || parts[2] == "" { return null }
+  if parts.len != 3 || !["NYAF1", "NYAF2", "NYAF3"].incl(parts[0]) || parts[2] == "" { return null }
   if codeCheck(parts[2]) != parts[1] { return null }
   var body = mirrorCode(parts[2])
   for let i, backupWords.len {
@@ -1007,8 +1128,9 @@ let backupWords = [
   }
   let v = Json:parse(body)
   let legacy = parts[0] == "NYAF1"
-  if !rows(v, if legacy { 11 } else { 12 }) { return null }
-  let s = {coins: v[0], turns: v[1], owned: v[2], worn: v[3], stock: v[4], levels: v[5], day: v[6], visits: v[7], shoalWeek: v[8], events: v[9], book: v[10], visitedPlaces: if legacy { [] } else { v[11] }}
+  let hasViews = parts[0] == "NYAF3"
+  if !rows(v, if legacy { 11 } elif hasViews { 13 } else { 12 }) { return null }
+  let s = {coins: v[0], turns: v[1], owned: v[2], worn: v[3], stock: v[4], levels: v[5], day: v[6], visits: v[7], shoalWeek: v[8], events: v[9], book: v[10], visitedPlaces: if legacy { [] } else { v[11] }, placeViews: if hasViews { v[12] } else { emptyViews() }}
   if !validLog(s) { return null }
   if legacy { s.visitedPlaces = legacyPlaces(s) }
   return s
