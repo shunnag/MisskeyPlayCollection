@@ -219,6 +219,7 @@ test('the bait shelf marks the empty bait being bought while another bait is equ
   saved.stock[4]=[0,0,6,0,0];
   const g = await open({[key]:saved},sample);
   await g.click('釣りをする');
+  const atPond = g.log();
   await g.click('強化');
   for (const name of ['パンくず','焼きプリン']) {
     await g.click(name+' ×0');
@@ -227,7 +228,7 @@ test('the bait shelf marks the empty bait being bought while another bait is equ
     assert.equal(g.button(name+'を10個買う').get('primary').value,true);
     assert.equal(g.button('＋ 星砂こんぺい糖').get('primary').value,false);
     assert.equal(g.history.at(-1).split('✓').length-1,1);
-    assert.deepEqual(g.log(),saved);
+    assert.deepEqual(g.log(),atPond);
   }
   await g.click('焼きプリンを10個買う');
   assert.deepEqual(g.field('stock')[4],[0,0,6,10,0]);
@@ -338,6 +339,73 @@ test('first cast, named bait, mirrored tags and deliberate sharing from either s
   const again = await open(g.store,sample,testCatalog);
   assert.equal(again.log().visits,0);
   assert.equal(again.log().worn[4],0);
+});
+
+test('postcards register only the six ponds actually entered and keep their visit order', async () => {
+  const start = await open({[oldKey]:knownTackle([4,6,4,4,4])}, sample, testCatalog);
+  const saved = start.log();
+  saved.worn.fill(0);
+  saved.turns=0;
+  saved.visitedPlaces=[];
+  const g = await open({[key]:saved},sample,testCatalog);
+  const names = g.state('zones');
+  await g.click('コレクション');
+  await g.click('釣り場');
+  assert.match(g.history.at(-1),/訪れた釣り場　0 \/ 6か所/);
+  assert.ok(names.every(name=>!g.history.at(-1).includes(name)));
+  assert.equal(g.draft(),undefined);
+  await g.click('釣り場へ');
+  const gearChanges = [[[4,1]],[[1,4]],[[0,4],[2,1]],[[2,3],[3,3]],[[1,5]]];
+  for (const [i,changes] of gearChanges.entries()) {
+    const entered = Array.from({length:i+1},(_,id)=>id);
+    await g.click('強化');
+    for (const [slot,tier] of changes) {
+      await g.click(g.state('gear')[slot].name);
+      await g.click(g.state('gear')[slot].items[tier]);
+    }
+    assert.deepEqual(g.field('visitedPlaces'),entered);
+    await g.click('釣り場へ');
+    assert.deepEqual(g.store[key].visitedPlaces,[...entered,i+1]);
+  }
+  const before = g.log();
+  await g.click('コレクション');
+  assert.match(g.history.at(-1),/星海　✓/);
+  for (const [id,name] of names.entries()) {
+    await g.click(name);
+    assert.equal(g.button(name+'　✓').get('primary').value,true);
+    assert.ok(g.history.at(-1).includes(await g.call('backdrop',id)));
+    assert.ok(g.draft().includes(name) && g.draft().includes('6 / 6か所'));
+  }
+  await g.click('珍事件');
+  await g.click('釣り場');
+  await g.click('釣り場へ');
+  assert.deepEqual(g.log(),before);
+  assert.deepEqual((await open(g.store)).field('visitedPlaces'),before.visitedPlaces);
+});
+
+test('old logs and NYAF1 backups recover confirmed places without guessing from owned gear', async t => {
+  t.mock.method(Date,'now',()=>Date.parse('2026-12-03T12:00:00+09:00'));
+  const g = await open();
+  // Written by the released NYAF1 encoder with a weekly shoal and a broken star rod.
+  const old = 'NYAF1.6fab231c.]}]0~stoob_niar@,}{,0071,0,09702,]+,+,]1,1,1,1,1,1,1[,+[,]]0,0,0,3,0[,*,*,]0,0,062,571,001,06,0[,][[,*,]1,0,0,5,0[,02,001[';
+  const decoded = await g.call('unpackLog',old);
+  assert.deepEqual(decoded.visitedPlaces,[0,5]);
+  const legacy={...decoded};
+  delete legacy.visitedPlaces;
+  const migrated=await open({[key]:legacy});
+  assert.deepEqual(migrated.store[key],decoded);
+  const shore=await open({[key]:{...legacy,shoalWeek:-1}});
+  assert.deepEqual(shore.field('visitedPlaces'),[0]);
+  await g.click('コレクション');
+  await g.click('バックアップ・復元');
+  await g.click('コードから復元');
+  await g.paste(old);
+  g.confirm(true);
+  await g.click('内容を確認');
+  await g.click('釣り場');
+  assert.match(g.history.at(-1),/訪れた釣り場　2 \/ 6か所/);
+  assert.ok(g.draft().includes('星海'));
+  assert.doesNotMatch(g.history.at(-1),/ひげの浅瀬|ラムネの淵/);
 });
 
 test('one album sticker is marked and its preview follows selection, pages and tabs', async () => {
@@ -997,7 +1065,7 @@ test('backup controls transfer the complete log across browsers only after confi
   const catalog = [...testCatalog, {name:'fugu'}];
   const source = await open({[oldKey]:knownTackle([2,5,2,2,3],54321)},sample,catalog);
   const saved = source.log();
-  Object.assign(saved, {turns: 731, visits: 7, shoalWeek: 1700, events: {E6: 2, E0: 31},
+  Object.assign(saved, {turns: 731, visits: 7, shoalWeek: 1700, visitedPlaces: [0,3,5,2], events: {E6: 2, E0: 31},
     book: {'e/rain_boots':[14,0], ['e/'+cheeks]:[2,53], 'e/old_blobcat':[1,33]}});
   saved.stock[1][1] = 62;
   saved.stock[2][1] = 0;
@@ -1009,7 +1077,7 @@ test('backup controls transfer the complete log across browsers only after confi
   await original.click('バックアップ・復元');
   await original.click('コードを書き出す');
   const code = original.code();
-  assert.match(code, /^NYAF1\./);
+  assert.match(code, /^NYAF2\./);
   assert.ok(!code.includes('rain_boots') && !code.includes('54321'));
   assert.ok(code.length < JSON.stringify(saved).length);
   assert.deepEqual(original.store[key], saved);
@@ -1049,6 +1117,7 @@ test('backup rejects malformed checksummed records and accepts empty and overdue
   await g.click('コードを書き出す');
   assert.deepEqual(await g.call('unpackLog',g.code()),g.log());
   for (const change of [
+    s=>s.visitedPlaces=[1,1], s=>s.visitedPlaces=[6], s=>s.visitedPlaces=[0.5], s=>s.visitedPlaces=null,
     s=>s.worn[1]=7, s=>s.stock.pop(), s=>s.stock[4][1]=-2,
     s=>s.levels[0][2]=101, s=>s.events.E99=1, s=>s.coins=0.5,
     s=>s.book['e/bad/name']=[1,2], s=>s.book['e/bad name']=[1,0],
