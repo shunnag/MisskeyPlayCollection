@@ -81,15 +81,26 @@ let legends = [
 ]
 let bookTabs = ["絵文字", "珍事件", "釣り場"]
 var pools = homePools
-// 浅い投げ始めには水辺らしい顔を並べ、遠くは同じ水域に合う登録絵文字から選ぶ。
+// 放流表と同じ順に足元・沖を並べ、末尾の3枠は入り江以降の文字絵文字。
 let nearGuests = [
+  "blobcat_hatena blobcat_yay blobcat_lookingyou blobcat_ozigi blobcat_asease blobcat_aomuke".split(" ")
   "mackerel kusahugu ebidance bora real_saury swallow suzume cockatiel_round".split(" ")
+  "blobcappa blobcappa_aww blobpudding_blush blobpudding_sleep blobcozynap blobcappa_baby".split(" ")
   "ebi_fri cola_ice blobpudding_blush akazakana_no_nituke bound_cake gattsurishioramen ajiman colaup".split(" ")
+  "ohana_dandelion oxalis matebashii_donguri suzume swallow mackerel".split(" ")
   "ahiru_yoko gold_ingot bismuth aemoji_bell matebashii_donguri oxalis ahiru_bike meteor_falling".split(" ")
+  "blobcatblack_cold blobcatblack_nemu blobcatmeow_hardboiled blobcatmeow_rich_rich blobcatmeow_metaller blobcatchocolatemint".split(" ")
   "ai_blink murakamisan_ice_cream ai_owo kemokamisan_nya ai_hedgehog murakamisan_hai ai_nemui ai_wave".split(" ")
 ]
+let wordResidents = [
+  "ohayoo konichiwa konmisskey__i einya ganbaruzoi hirupoyoo".split(" ")
+  "aane ageage abunaiyo_i 4zi_oki 10dan 660_bariki".split(" ")
+  "big_love___ fantastic_ii awesome__i full_party achievement thanks_for_your_kindness".split(" ")
+]
+let extraStarts = [6, 8, 12, 16, 18, 24, 24, 32, 12, 28, 56]
+let wordRates = [0, 0, 15, 22, 30]
 var coastGuests = null
-var castBanks = [null, null, null, null]
+var coastBanks = {}
 var nextCoastRetry = 0
 var busy = false
 var result = ""
@@ -285,7 +296,7 @@ let seasonalGifts = [":blobcat_snowman:", ":meowblush:", ":ohana_tulip:", ":saku
   }
   if feed != null {
     pools = feed.banks
-    castBanks = [null, null, null, null]
+    coastBanks = {}
   }
 }
 
@@ -311,76 +322,103 @@ var seaReady = false
   indexed = true
   return true
 }
-@castReach() {
+@tackleReach(focus) {
   let levels = log.levels.map(@(row, slot){ row[log.worn[slot]] - 1 })
-  return levels[1] + Math:ceil((levels[0] + levels[2] + levels[3]) / 6)
+  let others = levels.reduce(@(sum, lv){ sum + lv }, 0) - levels[focus]
+  return levels[focus] + Math:ceil(others / 6)
 }
-@coastZone(category) {
+@coastHabitats(category) {
   let parts = category.split(" / ")
   let root = parts[0]
-  if root == "Animals" { return if category == "Animals / Sushimal" { 2 } else { 1 } }
-  if root == "Materials" { return if parts.len > 1 && ["Foods","Drinks","Sauces"].incl(parts[1]) { 2 } else { 3 } }
-  if ["005 Blob / Pudding", "Logo / Food", "Character / ioユーザーオリジナル / マジでデカいプリン"].incl(category) { return 2 }
-  if root == "Objects" || root == "Places" { return 3 }
-  if ["000 Misskey.io Original","001 Misskey","002 Ai","003 村上さん"].incl(root) { return 4 }
-  return 0
+  if root == "Letters" {
+    if parts.len > 1 && parts[1] == "Japanese" {
+      return if parts.len > 2 && ["挨拶","肯定","感嘆"].incl(parts[2]) { [8] } else { [9] }
+    }
+    return [10]
+  }
+  if root == "006 Blobcat" { return [0,6] }
+  if root == "007 BlobCatMeow" { return [6] }
+  if root == "005 Blob" {
+    return if ["005 Blob / Pudding","005 Blob / Other / blobcappa"].incl(category) { [2,3] } else { [2] }
+  }
+  if root == "Animals" { return if category == "Animals / Sushimal" { [2,3] } else { [1,4] } }
+  if root == "Materials" {
+    if parts.len > 1 && ["Foods","Drinks","Sauces"].incl(parts[1]) { return [3] }
+    return if category == "Materials / Nature" { [4,5] } else { [5] }
+  }
+  if ["Logo / Food","Character / ioユーザーオリジナル / マジでデカいプリン"].incl(category) { return [3] }
+  if root == "Objects" || root == "Places" || category == "Games / 将棋" { return [5] }
+  if ["000 Misskey.io Original","001 Misskey","002 Ai","003 村上さん"].incl(root) { return [7] }
+  return []
+}
+@coastAllowed(item) {
+  let roles = item.roleIdsThatCanBeUsedThisEmojiAsReaction
+  return item.isSensitive != true && !(Core:type(roles) == "arr" && roles.len > 0)
 }
 @prepareCoast() {
   if coastGuests != null || (!indexed && Date:now() < nextCoastRetry) { return null }
   nextCoastRetry = Date:now() + 60000
   if !catalogue() { return null }
-  let stock = [[], [], [], []]
+  let stock = extraStarts.map(@(_){ {names: [], sorted: false} })
   let categories = {}
   for let part, Math:ceil(registry.len / 256) {
     let start = part * 256
     registry.slice(start, start + 256).map(@(item){
       let category = item.category
-      if Core:type(category) != "str" { return null }
-      var z = Obj:get(categories, category)
-      if z == null {
-        z = coastZone(category)
-        Obj:set(categories, category, z)
+      if Core:type(category) != "str" || Core:type(item.name) != "str" { return null }
+      var habitats = Obj:get(categories, category)
+      if habitats == null {
+        habitats = coastHabitats(category)
+        Obj:set(categories, category, habitats)
       }
-      if z == 0 || item.name == "rain_boots" || item.isSensitive == true { return null }
-      let roles = item.roleIdsThatCanBeUsedThisEmojiAsReaction
-      if Core:type(roles) == "arr" && roles.len > 0 { return null }
-      if Core:type(item.name) != "str" || !safeName(item.name) { return null }
-      stock[z - 1].push(item.name)
+      if habitats.len == 0 || item.name == "rain_boots" || !coastAllowed(item) { return null }
+      each let slot, habitats { stock[slot].names.push(item.name) }
     })
   }
   coastGuests = stock
-  castBanks = [null, null, null, null]
+  coastBanks = {}
 }
-@castBank(z) {
-  let reach = castReach()
-  if reach == 0 { return pools[z * 2 - 1] }
+@coastBank(z, method, words = false) {
+  if words && (z < 2 || method != 1) { return [] }
   prepareCoast()
-  let banks = castBanks
-  let base = pools[z * 2 - 1]
-  let slot = z - 1
-  if banks[slot] == null {
-    var extras = nearGuests[slot]
+  let slot = if words { z + 6 } else { (z - 1) * 2 + method }
+  let day = if words { japanDay() } else { -1 }
+  let banks = coastBanks
+  let key = `b{slot}`
+  var bank = Obj:get(banks, key)
+  if bank == null || bank.day != day {
+    let names = if words { [] } else { pools[slot].filter(@(name){
+      let item = Obj:get(metadata, seaKey(name))
+      if item == null { return true }
+      let cat = item.category
+      return coastAllowed(item) && !(Core:type(cat) == "str" && (cat == "Letters" || cat.starts_with("Letters / ")))
+    }) }
+    let base = names.len
+    let guests = if words { wordResidents[z - 2] } else { nearGuests[slot] }
+    var stock = []
     if coastGuests != null {
-      let stock = coastGuests[slot].slice(0, coastGuests[slot].len)
-      stock.sort(Str:lt)
-      let shuffle = Math:gen_rng(`nyapond/cast/{z}`, {algorithm: "chacha20"})
-      for let i, stock.len {
-        let j = shuffle(i, stock.len - 1)
-        let name = stock[j]
-        stock[j] = stock[i]
-        stock[i] = name
-      }
-      extras = extras.filter(@(name){ stock.incl(name) }).concat(stock)
+      let group = coastGuests[slot]
+      if !group.sorted { group.names.sort(Str:lt); group.sorted = true }
+      stock = group.names.slice(0, group.names.len)
     }
-    let names = base.slice(0, base.len)
-    let maxExtras = levelCap - 1 + Math:ceil(3 * (levelCap - 1) / 6)
-    each let name, extras {
-      if !names.incl(name) { names.push(name) }
-      if names.len >= base.len + maxExtras { break }
+    each let name, guests {
+      if (coastGuests == null || stock.incl(name)) && !names.incl(name) { names.push(name) }
     }
-    banks[slot] = names
+    let seed = if words { `nyapond/words/{z}/{day}` } elif method == 1 { `nyapond/cast/{z}` } else { `nyapond/drop/{z}` }
+    let shuffle = Math:gen_rng(seed, {algorithm: "chacha20"})
+    let maxReach = levelCap - 1 + Math:ceil((levelCap - 1) / 2)
+    for let i, stock.len {
+      if names.len >= base + extraStarts[slot] + maxReach { break }
+      let j = shuffle(i, stock.len - 1)
+      let name = stock[j]
+      stock[j] = stock[i]
+      if !names.incl(name) && safeName(name) { names.push(name) }
+    }
+    bank = {day: day, base: base, names: names}
+    Obj:set(banks, key, bank)
   }
-  return banks[slot].slice(0, base.len + reach)
+  let reach = tackleReach(if method == 1 { 1 } else { 3 })
+  return bank.names.slice(0, bank.base + extraStarts[slot] + reach)
 }
 @tags(name) {
   let item = if catalogue() { Obj:get(metadata, seaKey(name)) } else { null }
@@ -442,6 +480,7 @@ var seaReady = false
 }
 @seaProgress() { `{registry.len - remaining.len} / {registry.len}` }
 
+@bootHaul() { {section: 2, name: "rain_boots", icon: ":rain_boots:", story: "", pay: 1, size: 0} }
 @roll(method, draw) {
   let z = zone()
   let rod = log.worn[1]
@@ -452,12 +491,21 @@ var seaReady = false
     return {key: `E{i}`, section: 3, name: event.title, icon: event.icon, story: event.text, pay: 0, size: 0}
   }
   if log.turns == 0 || z == 0 || draw(1, 100) <= 18 - log.worn[4] * 4 {
-    return {section: 2, name: "rain_boots", icon: ":rain_boots:", story: "", pay: 1, size: 0}
+    return bootHaul()
   }
   if method == 1 && rod >= 5 {
     return oceanHaul(draw, rod)
   }
-  let bank = if method == 1 { castBank(z) } else { pools[(z - 1) * 2] }
+  var bank = coastBank(z, method)
+  var wordCatch = false
+  if method == 1 && z >= 2 {
+    let words = coastBank(z, method, true)
+    if words.len > 0 && (bank.len == 0 || draw(1, 100) <= wordRates[z]) {
+      bank = words
+      wordCatch = true
+    }
+  }
+  if bank.len == 0 { return bootHaul() }
   var candidates = bank
   if draw(1, 10000) <= priorityRate(log.worn) {
     let missing = bank.filter(@(name){ !Obj:has(log.book, seaKey(name)) })
@@ -466,7 +514,7 @@ var seaReady = false
   let name = candidates[draw(0, candidates.len - 1)]
   let length = draw(4 + z * 2, 16 + z * 12 + log.worn[2] * 15)
   let pay = prizes[z] + z * log.worn[0] + (if method == 1 { z * 2 } else { 0 })
-  return {section: method, name: name, icon: `:{name}:`, story: "", pay: pay, size: length}
+  return {section: method, name: name, icon: `:{name}:`, wordCatch: wordCatch, story: "", pay: pay, size: length}
 }
 @record(name, size) {
   let key = seaKey(name)
@@ -561,7 +609,7 @@ let wearSigns = [
     if count == 1 && haul.section != 2 { discoveries = 1 }
     if seaReady { takeName(haul.name) }
     let mark = if count == 1 { "✦ NEW" } else { `×{count}` }
-    let size = if haul.section == 2 { "桟橋の長靴" } else { `{haul.size} cm` }
+    let size = if haul.section == 2 { "桟橋の長靴" } elif haul.wordCatch == true { `✉️ ことばの小瓶　{haul.size} cm` } else { `{haul.size} cm` }
     result = `**{catchCall(haul)}**　$[x2 {haul.icon}]{Str:lf}{size}　<small>{mark}　🪙 +{points(haul.pay)}</small>`
     lastTags = tags(haul.name)
     lastBoast = `{haul.icon} が釣れた！　{size}`
@@ -840,7 +888,14 @@ let pondView = Ui:C:container({align: "center", children: [
   pondActions.update({children: actions})
   pondBait.update({hidden: replacements.len > 0, children: if replacements.len > 0 { [] } else { [baitPicker()] }})
   let loadout = gear.map(@(g, slot){ `{g.icon} {g.name}　**{itemLabel(slot, log.worn[slot])}**` })
-  if z > 0 && spot != seaPlace { loadout.push(`🌊 投げ釣りの魚影　**{castBank(z).len}種**`) }
+  if z > 0 {
+    loadout.push(`🫧 落とし釣りの魚影　**{coastBank(z, 0).len}種**`)
+    if spot != seaPlace {
+      let words = coastBank(z, 1, true).len
+      let label = if words > 0 { `（文字 {words}種）` } else { "" }
+      loadout.push(`🌊 投げ釣りの魚影　**{coastBank(z, 1).len + words}種**{label}`)
+    }
+  }
   tackleFolder.update({children: [ink(loadout.join(Str:lf))]})
   if refreshCatch { showCatch() }
   Ui:render([pondView])

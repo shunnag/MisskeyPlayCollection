@@ -865,7 +865,7 @@ test('water and failure boundaries, all eight incidents, unified missing-species
       assert.equal((await g.roll(1,[rate+1])).section,2);
     } else {
       for(const method of [0,1]) {
-        const haul = await g.roll(method,[...(method?[rate+1]:[]),100,1,0,15]);
+        const haul = await g.roll(method,[...(method?[rate+1]:[]),100,...(method && zone>=2?[100]:[]),1,0,15]);
         assert.equal(haul.name,sample.split('\n')[2+(zone-1)*2+method]);
       }
     }
@@ -1037,57 +1037,108 @@ test('measure new catches in a half-collected shore pool at three loadout levels
 
 const firstDay = Date.parse('2026-12-03T12:00:00+09:00');
 
+test('message bottles are a separate midgame cast catch, rotate at JST midnight and use the normal collection', async t => {
+  let now=Date.parse('2026-12-03T23:59:59+09:00');
+  t.mock.method(Date,'now',()=>now);
+  const categories=['Letters / Japanese / 挨拶','Letters / Japanese','Letters / Latin'];
+  const catalog=categories.flatMap((category,i)=>Array.from({length:100},(_,j)=>({
+    name:'word_'+i+'_'+j,category,aliases:['ことば'+j]
+  })));
+  catalog.push({name:'blocked',category:categories[0],isSensitive:true},
+    {name:'role_only',category:categories[0],roleIdsThatCanBeUsedThisEmojiAsReaction:['role']},
+    {name:'bad=name',category:categories[1]},
+    {name:'blobcat',category:'006 Blobcat'}, {name:'fugu',category:'Animals / Fish'});
+  const feed=sample.replace('blobcat\nfugu','blobcat word_0_5\nfugu word_1_1');
+  const shallow=await open({[oldKey]:knownTackle([0,1,0,0,0])},feed,catalog);
+  assert.deepEqual(await shallow.call('coastBank',1,0),['blobcat']);
+  assert.deepEqual(await shallow.call('coastBank',1,1),['fugu']);
+  assert.deepEqual(await shallow.call('coastBank',1,1,true),[]);
+  const loadouts=[[1,2,1,0,1],[2,3,2,1,2],[4,4,4,4,4]];
+  for (const [i,equipment] of loadouts.entries()) {
+    const z=i+2, threshold=[15,22,30][i];
+    const g=await open({[oldKey]:knownTackle(equipment)},feed,catalog);
+    const words=await g.call('coastBank',z,1,true);
+    assert.ok(words.length>0 && words.every(n=>n.startsWith('word_'+i+'_')));
+    assert.ok((await g.call('coastBank',z,0)).every(n=>!n.startsWith('word_')));
+    const catchWord=await g.roll(1,[100,100,threshold,10000,0,15]);
+    const picture=await g.roll(1,[100,100,threshold+1,10000,0,15]);
+    assert.equal(catchWord.name,words[0]);
+    assert.equal(catchWord.wordCatch,true);
+    assert.equal(picture.wordCatch,false);
+    assert.ok(!words.includes(picture.name));
+    await g.call('land',catchWord);
+    await g.call('pond');
+    assert.deepEqual(g.field('book')['e/'+words[0]],[1,15]);
+    assert.match(g.state('result'),/ことばの小瓶.*初発見/s);
+    assert.ok(g.draft().includes(':'+words[0]+':') && g.draft().includes('ことばの小瓶'));
+    assert.match(g.state('lastTags'),/タグ：ことば/);
+    const other=await open(g.store,feed,[...catalog].reverse());
+    assert.deepEqual(await other.call('coastBank',z,1,true),words);
+    assert.ok(!((await g.roll(0,[100,10000,0,15])).wordCatch));
+    now+=1_000;
+    assert.notDeepEqual(await g.call('coastBank',z,1,true),words);
+    now-=1_000;
+  }
+  const offline=await open({[oldKey]:knownTackle(loadouts[0])});
+  assert.equal((await offline.roll(1,[100,100,15,10000,0,15])).name,'ohayoo');
+});
+
 test('training and switching tackle change the actual cast bank in the same water', async () => {
   const entries = ['fugu','mackerel','kusahugu','bora','extra_fish'].map(name=>({name,category:'Animals / Fish'}));
+  const more=Array.from({length:12},(_,i)=>'shore_'+i);
+  entries.push(...more.map(name=>({name,category:'Animals'})));
   entries.push({name:'rain_boots',category:'Objects'}, {name:'letters',category:'Letters / Japanese'},
     {name:'sensitive',category:'Animals',isSensitive:true},
     {name:'restricted',category:'Animals',roleIdsThatCanBeUsedThisEmojiAsReaction:['role']}, entries[1]);
   let feed=sample;
   const g=await open({[oldKey]:knownTackle([0,1,0,0,1],5000)},()=>feed,entries);
   await g.click('釣りをする');
-  assert.deepEqual(await g.call('castBank',1),['fugu']);
+  const starter=await g.call('coastBank',1,1);
+  assert.equal(starter.length,9);
   await g.click('強化');
   await g.click('釣り竿');
   await g.click('Lv.2に育てる');
   await g.click('釣り場へ');
-  assert.match(g.history.at(-1),/投げ釣りの魚影　\*\*2種/);
-  assert.deepEqual(await g.call('castBank',1),['fugu','mackerel']);
-  const newCatch=await g.roll(1,[100,100,10000,1,15]);
+  assert.match(g.history.at(-1),/投げ釣りの魚影　\*\*10種/);
+  const trained=await g.call('coastBank',1,1);
+  assert.deepEqual(trained.slice(0,-1),starter);
+  const newCatch=await g.roll(1,[100,100,10000,trained.length-1,15]);
   await g.call('land',newCatch);
-  assert.equal(newCatch.name,'mackerel');
-  assert.deepEqual(g.field('book')['e/mackerel'],[1,15]);
+  assert.equal(newCatch.name,trained.at(-1));
+  assert.deepEqual(g.field('book')['e/'+newCatch.name],[1,15]);
   assert.match(g.state('result'),/初発見 \+0\.5 NP/);
   assert.equal((await g.roll(0,[100,10000,0,15])).name,'blobcat');
   // A fresh rod in the same named water loses this trained rod's extra species.
   await g.click('強化');
   await g.click('竹ざお');
   assert.equal(await g.call('zone'),1);
-  assert.deepEqual(await g.call('castBank',1),['fugu']);
+  assert.deepEqual(await g.call('coastBank',1,1),starter);
   await g.click('柳ののべ竿');
-  assert.deepEqual(await g.call('castBank',1),['fugu','mackerel']);
+  assert.deepEqual(await g.call('coastBank',1,1),trained);
   const saved=g.log();
   saved.levels.forEach(row=>row.fill(100));
   const high=await open({[key]:saved},()=>feed,[...entries].reverse());
-  assert.deepEqual((await high.call('castBank',1)).sort(),['bora','extra_fish','fugu','kusahugu','mackerel']);
+  assert.deepEqual((await high.call('coastBank',1,1)).sort(),['bora','extra_fish','fugu','kusahugu','mackerel',...more].sort());
   feed=sample.replace('fugu\n','mackerel fugu mackerel\n');
   await high.call('readTide');
-  assert.deepEqual((await high.call('castBank',1)).slice(0,2),['mackerel','fugu']);
-  assert.equal((await high.call('castBank',1)).length,5);
+  assert.deepEqual((await high.call('coastBank',1,1)).slice(0,2),['mackerel','fugu']);
+  assert.equal((await high.call('coastBank',1,1)).length,5+more.length);
   const offline=await open({[key]:saved});
-  assert.ok((await offline.call('castBank',1)).includes('mackerel'));
+  assert.ok((await offline.call('coastBank',1,1)).includes('mackerel'));
   const fetched=await open({[key]:saved},()=>feed,[],entries);
-  assert.deepEqual(await fetched.call('castBank',1),await high.call('castBank',1));
+  assert.deepEqual(await fetched.call('coastBank',1,1),await high.call('coastBank',1,1));
 });
 
-test('same-day midgame casting gains species throughout the numeric levels in all four waters', async () => {
+test('same-day midgame casting gains species throughout the numeric levels in all four waters', async t => {
+  t.mock.method(Date,'now',()=>firstDay);
   const path=process.env.NYAPOND_TEST_CATALOG;
-  const groups=['Animals','Materials / Foods','Objects','002 Ai'];
+  const groups=['Animals','Materials / Foods','Objects','002 Ai','006 Blobcat','005 Blob','007 BlobCatMeow','Letters / Japanese / 挨拶','Letters / Japanese','Letters / English'];
   const catalog=path ? JSON.parse(readFileSync(path,'utf8')).emojis :
-    groups.flatMap((category,z)=>Array.from({length:200},(_,i)=>({name:'guest_'+z+'_'+i,category})));
+    groups.flatMap((category,z)=>Array.from({length:230},(_,i)=>({name:'guest_'+z+'_'+i,category})));
   const feed=path ? JSON.parse(execFileSync('python3',['-B',fileURLToPath(new URL('simulation-tides.py',import.meta.url)),path],{encoding:'utf8'}))[0] : sample;
   const original=await open({[oldKey]:knownTackle([1,2,1,0,1])},feed,catalog);
-  const daily=original.state('pools').filter((_,i)=>i%2===1);
-  let previous=daily.map(()=>[]);
+  const daily=original.state('pools');
+  let previous=Array.from({length:11},()=>[]);
   const trials=[];
   for (const level of [1,10,25,50,100]) {
     const saved=original.log();
@@ -1096,11 +1147,15 @@ test('same-day midgame casting gains species throughout the numeric levels in al
     for (const slot of [1,2,4]) saved.stock[slot][saved.worn[slot]]=150;
     const g=await open({[key]:saved},feed,level===50?[...catalog].reverse():catalog,null,false);
     const banks=[];
-    for (const z of [1,2,3,4]) banks.push(await g.call('castBank',z));
+    for (const z of [1,2,3,4]) {
+      for (const method of [0,1]) banks.push(await g.call('coastBank',z,method));
+    }
+    for (const z of [2,3,4]) banks.push(await g.call('coastBank',z,1,true));
     for (const [i,bank] of banks.entries()) {
-      assert.equal(bank.length,daily[i].length+level-1+Math.ceil(3*(level-1)/6));
+      const base=daily[i]??[];
+      assert.equal(bank.length,base.length+[6,8,12,16,18,24,24,32,12,28,56][i]+level-1+Math.ceil(3*(level-1)/6));
       assert.deepEqual(bank.slice(0,previous[i].length),previous[i]);
-      assert.deepEqual(bank.slice(0,daily[i].length),daily[i]);
+      assert.deepEqual(bank.slice(0,base.length),base);
       assert.equal(new Set(bank).size,bank.length);
     }
     previous=banks;
@@ -1110,16 +1165,23 @@ test('same-day midgame casting gains species throughout the numeric levels in al
       return values.NUM(lo.value+Math.floor(seed/2147483647*(hi.value-lo.value+1)));
     });
     const found=new Set();
+    let wordHits=0;
     for (let turn=0;turn<120;turn++) {
       const haul=await g.invoke('roll',values.NUM(1),draw);
-      if (haul.value.get('section').value===1) found.add(haul.value.get('name').value);
+      if (haul.value.get('section').value===1) {
+        const name=haul.value.get('name').value;
+        assert.ok(banks[3].includes(name)||banks[8].includes(name));
+        if (banks[8].includes(name)) wordHits++;
+        found.add(name);
+      }
       await g.invoke('land',haul);
     }
+    assert.ok(wordHits>0 && wordHits<40);
     trials.push(found.size);
-    console.log('COAST',JSON.stringify({level,banks:banks.map(b=>b.length),inletSpeciesIn120Casts:found.size}));
+    console.log('COAST',JSON.stringify({level,banks:banks.map(b=>b.length),inletSpeciesIn120Casts:found.size,wordHits}));
   }
   for (let i=1;i<trials.length;i++) assert.ok(trials[i]>trials[i-1]);
-  assert.ok(trials.at(-1)>=trials[0]+40);
+  assert.ok(trials.at(-1)>=trials[0]+25);
 });
 
 // The in-game economy, draw, repair, registration and leveling all run in the Play VM.
